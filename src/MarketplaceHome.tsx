@@ -315,7 +315,7 @@ export default function MarketplaceHome() {
           <a href="#market-products">Shop products</a>
           <a href="#market-stores">Explore stores</a>
           <Link to="/marketplace/orders">My orders</Link>
-          <Link to="/marketplace/saved">Saved</Link>
+          <Link className="rex-market-saved-link" to="/marketplace/saved">Saved</Link>
           <Link to="/">Rex Groups</Link>
 
           <Link
