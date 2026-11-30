@@ -8,6 +8,8 @@ import BusinessDigitalSolutionsPage from './BusinessDigitalSolutionsPage'
 import ClientDashboard from './ClientDashboard'
 import ErrorBoundary from './ErrorBoundary'
 import MarketplaceProduct from './MarketplaceProduct'
+import MarketplaceSaved from './MarketplaceSaved'
+import { WishlistProvider } from './WishlistContext'
 import AdminBdsDashboard from './AdminBdsDashboard'
 import MarketplacePage from './MarketplacePage'
 import MarketplaceHome from './MarketplaceHome'
@@ -45,6 +47,7 @@ function getPageTitle(pathname: string) {
   if (pathname === '/marketplace/seller') return `Sell on Marketplace | ${BASE_TITLE}`
   if (pathname.startsWith('/marketplace/store/')) return `Store | ${BASE_TITLE}`
   if (pathname.startsWith('/marketplace/product/')) return `Product | ${BASE_TITLE}`
+  if (pathname === '/marketplace/saved') return `Saved items | ${BASE_TITLE}`
 
   return `Page not found | ${BASE_TITLE}`
 }
@@ -141,6 +144,7 @@ export default function App() {
   return (
     <ThemeProvider>
       <CartProvider>
+        <WishlistProvider>
         <RouteEffects />
 
         <RouteBoundary>
@@ -224,8 +228,18 @@ export default function App() {
               </MarketplaceRoute>
             }
           />
+
+          <Route
+            path="/marketplace/saved"
+            element={
+              <MarketplaceRoute>
+                <MarketplaceSaved />
+              </MarketplaceRoute>
+            }
+          />
         </Routes>
         </RouteBoundary>
+        </WishlistProvider>
       </CartProvider>
     </ThemeProvider>
   )
