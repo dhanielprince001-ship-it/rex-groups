@@ -218,6 +218,46 @@ async function notifyDisputeParties(
   }
 }
 
+// When an unpaid order is cancelled, give back the stock it reserved and the
+// discount code it used. Call BEFORE any writes in the transaction; the returned
+// function performs the writes.
+async function planRelease(
+  tx: FirebaseFirestore.Transaction,
+  database: FirebaseFirestore.Firestore,
+  order: Record<string, any>,
+) {
+  const reserved: string[] = Array.isArray(order.stockReserved) ? order.stockReserved : []
+  const items: Array<{ productId?: string; quantity?: number }> = Array.isArray(order.items) ? order.items : []
+  const targets: Array<{ ref: FirebaseFirestore.DocumentReference; quantity: number }> = []
+
+  for (const productId of reserved) {
+    const quantity = items
+      .filter((item) => item.productId === productId)
+      .reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)
+
+    if (quantity > 0) {
+      const ref = database.collection('products').doc(productId)
+      const snap = await tx.get(ref)
+
+      if (snap.exists) targets.push({ ref, quantity })
+    }
+  }
+
+  const code = typeof order.discountCode === 'string' ? order.discountCode : ''
+  const codeRef = code ? database.collection('discountCodes').doc(code) : null
+  const useRef = code ? database.collection('discountUses').doc(`${code}_${order.customerId}`) : null
+  const codeSnap = codeRef ? await tx.get(codeRef) : null
+
+  return () => {
+    for (const target of targets) {
+      tx.update(target.ref, { stock: FieldValue.increment(target.quantity) })
+    }
+
+    if (codeRef && codeSnap?.exists) tx.update(codeRef, { usedCount: FieldValue.increment(-1) })
+    if (useRef) tx.delete(useRef)
+  }
+}
+
 export default async function handler(
   req: VercelRequest,
   res: VercelResponse,
@@ -296,6 +336,8 @@ export default async function handler(
           const snaps = []
           for (const ref of refs) snaps.push(await tx.get(ref))
 
+          const release = await planRelease(tx, database, order)
+
           const now = FieldValue.serverTimestamp()
 
           tx.update(orderRef, { status: 'Cancelled', cancelledAt: now, cancelledBy: 'buyer', updatedAt: now })
@@ -307,6 +349,8 @@ export default async function handler(
               tx.update(ref, { status: 'Cancelled', cancelledAt: now, updatedAt: now })
             }
           }
+
+          release()
 
           return 'OK'
         })
