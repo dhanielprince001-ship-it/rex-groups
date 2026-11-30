@@ -141,6 +141,7 @@ async function productReviewsGet(
         comment: typeof data.comment === 'string' ? data.comment : '',
         customerName: publicName(data.customerName),
         createdAt: data.createdAt?.seconds ?? 0,
+        sellerReply: typeof data.sellerReply === 'string' ? data.sellerReply : '',
       }
     })
     .sort((a, b) => b.createdAt - a.createdAt)
@@ -167,6 +168,7 @@ async function productReviewsGet(
     count: typeof product.ratingCount === 'number' ? product.ratingCount : 0,
     canReview,
     myReview,
+    isOwner: !!uid && uid === product.ownerId,
     // Never send customer ids to the browser.
     reviews: reviews.slice(0, 50).map((entry) => ({
       id: entry.id,
@@ -174,6 +176,7 @@ async function productReviewsGet(
       comment: entry.comment,
       customerName: entry.customerName,
       createdAt: entry.createdAt,
+      sellerReply: entry.sellerReply,
     })),
   })
 }
@@ -187,6 +190,37 @@ async function productReviewPost(
   body: Record<string, unknown>,
 ) {
   const productId = String(body.productId || '').trim()
+
+  // The product's seller can answer a review (one public reply per review).
+  if (typeof body.reviewId === 'string') {
+    const reply = typeof body.reply === 'string' ? body.reply.trim() : ''
+
+    if (reply.length > 500) {
+      return res.status(400).json({ error: 'Replies can be up to 500 characters.' })
+    }
+
+    const reviewRef = database.collection('productReviews').doc(body.reviewId.trim())
+    const reviewSnap = await reviewRef.get()
+
+    if (!reviewSnap.exists) {
+      return res.status(404).json({ error: 'Review not found.' })
+    }
+
+    const review = reviewSnap.data()!
+
+    if (review.storeId !== uid) {
+      return res.status(403).json({ error: 'Only the seller of this product can reply.' })
+    }
+
+    await reviewRef.update(
+      reply
+        ? { sellerReply: reply, sellerReplyAt: FieldValue.serverTimestamp() }
+        : { sellerReply: FieldValue.delete(), sellerReplyAt: FieldValue.delete() },
+    )
+
+    return res.status(200).json({ success: true })
+  }
+
   const rating = Number(body.rating)
   const comment = typeof body.comment === 'string' ? body.comment.trim() : ''
 
@@ -387,7 +421,7 @@ export default async function handler(
 
     const body = req.body || {}
 
-    if (typeof body.productId === 'string') {
+    if (typeof body.productId === 'string' || typeof body.reviewId === 'string') {
       return await productReviewPost(res, app, database, uid, body)
     }
 
