@@ -12,3 +12,9 @@
 .seller-earnings-chart > div { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 6px; }
 .seller-earnings-chart i { display: block; width: 100%; max-width: 44px; background: var(--rm-accent, #b7e84b); border-radius: 3px 3px 0 0; min-height: 2px; }
 .seller-earnings-chart span { font-size: 11px; opacity: .7; }
+
+/* Seller product form: saved gallery photos */
+.seller-gallery-kept { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.seller-gallery-kept span { position: relative; width: 64px; height: 64px; }
+.seller-gallery-kept img { width: 100%; height: 100%; object-fit: cover; border-radius: 4px; }
+.seller-gallery-kept button { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0; background: #c2410c; color: #fff; cursor: pointer; line-height: 1; }
