@@ -178,10 +178,51 @@ async function sendMail(to: string, subject: string, text: string) {
 }
 const SITE = process.env.APP_BASE_URL || 'https://rex-groups.vercel.app'
 
+// Nudge sellers about paid orders they have not accepted or shipped (one
+// reminder per stage per order, best effort).
+async function remindSellers(db: FirebaseFirestore.Firestore) {
+  const nowMs = Date.now()
+  let sent = 0
+
+  const stages = [
+    { status: 'Awaiting Fulfilment', since: 'paidAt', afterMs: 86_400_000, flag: 'sellerReminderSentAt', what: 'has not been accepted yet', ask: 'Please accept it and get it ready to ship' },
+    { status: 'Processing', since: 'processingAt', afterMs: 3 * 86_400_000, flag: 'sellerShipReminderSentAt', what: 'has been waiting to ship for a few days', ask: 'Please ship it and add the tracking number' },
+  ]
+
+  for (const stage of stages) {
+    const snap = await db.collection('sellerOrders').where('status', '==', stage.status).limit(500).get()
+
+    for (const item of snap.docs) {
+      const data = item.data()
+      const since = data[stage.since]
+      const sinceMs = since && typeof since.toMillis === 'function' ? since.toMillis() : 0
+
+      if (!sinceMs || nowMs - sinceMs < stage.afterMs || data[stage.flag] || !data.sellerId) continue
+
+      try {
+        const seller = await getAuth().getUser(String(data.sellerId))
+
+        await item.ref.update({ [stage.flag]: FieldValue.serverTimestamp() })
+        await sendMail(
+          seller.email || '',
+          'Reminder: a customer is waiting for their order',
+          `An order from ${data.customerName || 'a customer'} (NGN ${Number(data.total || 0).toLocaleString()}) ${stage.what}.\n\n${stage.ask}: ${SITE}/marketplace/seller\n\nFast shipping keeps buyers happy and protects your store rating.`,
+        )
+        sent++
+      } catch (error) {
+        console.error('Seller reminder failed:', error)
+      }
+    }
+  }
+
+  return sent
+}
+
 // Daily job (called by Vercel Cron): release due payouts, remind buyers who
 // have about a day left, and tell the admin how many payouts are ready.
 async function runDailyJob(db: FirebaseFirestore.Firestore) {
   const released = await releaseDuePayouts(db)
+  const sellerReminded = await remindSellers(db)
 
   const held = await db
     .collection('sellerOrders')
@@ -278,7 +319,7 @@ async function runDailyJob(db: FirebaseFirestore.Firestore) {
     }
   }
 
-  return { released, reminded, expired }
+  return { released, reminded, expired, sellerReminded }
 }
 
 function validCronRequest(req: VercelRequest) {
