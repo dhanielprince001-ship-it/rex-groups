@@ -2,6 +2,8 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
 import DisputeThread from './DisputeThread'
 import RefundForm from './RefundForm'
+import AdminReviewsPanel from './AdminReviewsPanel'
+import AdminDiscountsPanel from './AdminDiscountsPanel'
 import './admin-market-tables.css'
 import {
   Activity,
@@ -97,6 +99,8 @@ export default function AdminMarketplaceManagement() {
     | 'payouts'
     | 'transactions'
     | 'cases'
+    | 'reviews'
+    | 'discounts'
   >('overview')
 
   // Lets the admin alert bar jump straight to a tab (e.g. disputed payouts).
@@ -105,7 +109,7 @@ export default function AdminMarketplaceManagement() {
       const next = (event as CustomEvent<string>).detail
 
       if (
-        ['overview', 'sellers', 'verification', 'orders', 'payouts', 'transactions', 'cases'].includes(next)
+        ['overview', 'sellers', 'verification', 'orders', 'payouts', 'transactions', 'cases', 'reviews', 'discounts'].includes(next)
       ) {
         setTab(next as typeof tab)
         document
@@ -459,6 +463,8 @@ export default function AdminMarketplaceManagement() {
             'payouts',
             'transactions',
             'cases',
+            'reviews',
+            'discounts',
           ] as const
         ).map((item) => (
           <button
@@ -1304,6 +1310,10 @@ export default function AdminMarketplaceManagement() {
           )}
         </div>
       )}
+
+      {tab === 'reviews' && <AdminReviewsPanel />}
+
+      {tab === 'discounts' && <AdminDiscountsPanel />}
 
       {tab === 'cases' && (
         <div className="admin-market-cases">
