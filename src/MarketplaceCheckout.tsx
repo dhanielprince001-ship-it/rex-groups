@@ -20,6 +20,7 @@ import { useCart } from './CartContext'
 import ThemeToggle from './ThemeToggle'
 import { db } from './firebase'
 import { readZones, suggestZone, type DeliveryZone } from './delivery'
+import './discount-box.css'
 
 const money = new Intl.NumberFormat('en-NG', {
   style: 'currency',
@@ -46,6 +47,12 @@ export default function MarketplaceCheckout() {
   const [paymentLoading, setPaymentLoading] = useState(false)
   const [paymentError, setPaymentError] = useState('')
   const [placedTotal, setPlacedTotal] = useState<number | null>(null)
+
+  // Discount code
+  const [codeInput, setCodeInput] = useState('')
+  const [appliedCode, setAppliedCode] = useState<{ code: string; discount: number } | null>(null)
+  const [codeMessage, setCodeMessage] = useState('')
+  const [codeBusy, setCodeBusy] = useState(false)
 
   // Each store in the cart has its own delivery price list.
   const [zonesByStore, setZonesByStore] = useState<
@@ -137,6 +144,55 @@ export default function MarketplaceCheckout() {
     }
   }, [user])
 
+  async function applyCode() {
+    if (!user) {
+      setCodeMessage('Please sign in to use a discount code.')
+      return
+    }
+
+    if (!codeInput.trim() || codeBusy) return
+
+    setCodeBusy(true)
+    setCodeMessage('')
+
+    try {
+      const token = await user.getIdToken()
+
+      const response = await fetch('/api/create-order', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          action: 'preview-discount',
+          discountCode: codeInput,
+          items: items.map((item) => ({ productId: item.id, quantity: item.quantity })),
+        }),
+      })
+
+      const data = await response.json().catch(() => ({}))
+
+      if (response.ok && data.valid) {
+        setAppliedCode({ code: data.code, discount: Number(data.discount) || 0 })
+        setCodeMessage(data.message || 'Code applied.')
+      } else {
+        setAppliedCode(null)
+        setCodeMessage(data.message || data.error || 'This code could not be applied.')
+      }
+    } catch {
+      setCodeMessage('Could not check the code. Please try again.')
+    } finally {
+      setCodeBusy(false)
+    }
+  }
+
+  function removeCode() {
+    setAppliedCode(null)
+    setCodeInput('')
+    setCodeMessage('')
+  }
+
   async function handleCheckout(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
 
@@ -191,6 +247,7 @@ export default function MarketplaceCheckout() {
             quantity: item.quantity,
           })),
           deliveryChoices,
+          discountCode: appliedCode?.code ?? '',
           shippingAddress: {
             fullName,
             phone,
@@ -619,6 +676,41 @@ export default function MarketplaceCheckout() {
               <strong>{money.format(subtotal)}</strong>
             </div>
 
+            <div className="rex-discount-box">
+              {appliedCode ? (
+                <div className="rex-discount-applied">
+                  <span>
+                    Code <b>{appliedCode.code}</b> applied
+                  </span>
+                  <button type="button" onClick={removeCode}>
+                    Remove
+                  </button>
+                </div>
+              ) : (
+                <div className="rex-discount-row">
+                  <input
+                    value={codeInput}
+                    onChange={(event) => setCodeInput(event.target.value.toUpperCase())}
+                    placeholder="Discount code"
+                    aria-label="Discount code"
+                    maxLength={20}
+                  />
+                  <button type="button" onClick={() => void applyCode()} disabled={codeBusy || !codeInput.trim()}>
+                    {codeBusy ? 'Checking…' : 'Apply'}
+                  </button>
+                </div>
+              )}
+
+              {codeMessage && <p role="status">{codeMessage}</p>}
+            </div>
+
+            {appliedCode && (
+              <div className="rex-cart-summary-total">
+                <span>Discount</span>
+                <strong>-{money.format(appliedCode.discount)}</strong>
+              </div>
+            )}
+
             {cartStores.map((store) => {
               const zones = zonesByStore[store.id] || []
               const zone = zones.find((entry) => entry.id === choices[store.id])
@@ -644,7 +736,7 @@ export default function MarketplaceCheckout() {
 
             <div className="rex-cart-summary-total rex-checkout-grand">
               <span>Total to pay</span>
-              <strong>{money.format(subtotal + deliveryTotal)}</strong>
+              <strong>{money.format(subtotal + deliveryTotal - (appliedCode?.discount ?? 0))}</strong>
             </div>
 
             <p>
