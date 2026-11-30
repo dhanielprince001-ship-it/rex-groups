@@ -27,6 +27,7 @@ import ThemeToggle from './ThemeToggle'
 import StoreReviews, { RatingSummary } from './StoreRatings'
 import VerifiedBadge from './VerifiedBadge'
 import { readZones } from './delivery'
+import './market-extras.css'
 
 type StoreData = {
   id: string
@@ -50,6 +51,7 @@ type ProductData = {
   price: number
   category: string
   imageUrl: string
+  stock?: number
   storeId: string
   status: string
 }
@@ -286,6 +288,8 @@ export default function MarketplaceStore() {
   const zones = readZones(store?.deliveryZones)
 
   function handleAddToCart(product: ProductData) {
+    if (product.stock === 0) return
+
     if (!store) return
 
     addItem({
@@ -448,7 +452,11 @@ export default function MarketplaceStore() {
                     className="rex-market-product-card"
                     key={product.id}
                   >
-                    <div className="rex-market-product-image">
+                    <Link
+                      className="rex-market-product-image"
+                      to={`/marketplace/product/${product.id}`}
+                      aria-label={`View ${product.name}`}
+                    >
                       {product.imageUrl ? (
                         <img
                           src={product.imageUrl}
@@ -458,12 +466,16 @@ export default function MarketplaceStore() {
                       ) : (
                         <ShoppingBag size={35} />
                       )}
-                    </div>
+                    </Link>
 
                     <div className="rex-market-product-info">
                       <span>{product.category}</span>
 
-                      <h3>{product.name}</h3>
+                      <h3>
+                        <Link to={`/marketplace/product/${product.id}`}>
+                          {product.name}
+                        </Link>
+                      </h3>
 
                       <p className="rex-market-product-store">
                         {store.name}
@@ -471,12 +483,21 @@ export default function MarketplaceStore() {
 
                       <strong>{money.format(product.price)}</strong>
 
+                      {typeof product.stock === 'number' && product.stock <= 5 && (
+                        <span className="rex-stock-tag">
+                          {product.stock === 0 ? 'Out of stock' : `Only ${product.stock} left`}
+                        </span>
+                      )}
+
                       <button
                         className={`rex-market-add-cart ${isAdded ? 'is-added' : ''}`}
                         type="button"
+                        disabled={product.stock === 0}
                         onClick={() => handleAddToCart(product)}
                       >
-                        {isAdded ? (
+                        {product.stock === 0 ? (
+                          'Out of stock'
+                        ) : isAdded ? (
                           <>
                             <Check size={17} />
                             Added to cart
