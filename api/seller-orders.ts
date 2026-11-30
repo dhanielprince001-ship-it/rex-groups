@@ -412,17 +412,21 @@ export default async function handler(
     )
 
     // Tell the buyer about shipping / delivery (best effort).
-    if (newStatus === 'Shipped' || newStatus === 'Delivered') {
+    if (newStatus === 'Processing' || newStatus === 'Shipped' || newStatus === 'Delivered') {
       try {
         const fresh = (await orderRef.get()).data()
 
         if (fresh?.customerEmail) {
           await sendMail(
             String(fresh.customerEmail),
-            newStatus === 'Shipped'
-              ? 'Your order has shipped'
-              : 'Your order was marked delivered',
-            newStatus === 'Shipped'
+            newStatus === 'Processing'
+              ? 'Your order is being prepared'
+              : newStatus === 'Shipped'
+                ? 'Your order has shipped'
+                : 'Your order was marked delivered',
+            newStatus === 'Processing'
+              ? `${fresh.storeName || 'The seller'} has accepted your order and is getting it ready.\n\nWe will email you again when it ships. Track it in My orders: ${SITE}/marketplace/orders`
+              : newStatus === 'Shipped'
               ? `Good news! ${fresh.storeName || 'The seller'} has shipped your order.\n\nTracking number: ${fresh.trackingNumber || 'n/a'}${fresh.shippingCarrier ? ` (${fresh.shippingCarrier})` : ''}\n\nWhen it arrives, please confirm receipt in My orders: ${SITE}/marketplace/orders`
               : `${fresh.storeName || 'The seller'} marked your order as delivered.\n\nPlease confirm you received it, or report a problem, in My orders: ${SITE}/marketplace/orders\nIf you do nothing, payment is released to the seller automatically after a few days.`,
           )
