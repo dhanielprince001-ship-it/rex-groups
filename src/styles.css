@@ -4273,7 +4273,7 @@ html[data-theme=dark] .rex-marketplace {
 
   .rex-market-nav { gap: 12px; font-size: 10px; }
 
-  .rex-market-nav > a:not(.rex-market-sell-link) { display: none; }
+  .rex-market-nav > a:not(.rex-market-sell-link):not(.rex-market-saved-link) { display: none; }
 
   .rex-market-nav .rex-market-sell-link { padding: 11px 12px; }
 
