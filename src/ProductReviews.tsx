@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { Star } from 'lucide-react'
@@ -12,15 +11,69 @@ interface Review {
   comment: string
   customerName: string
   createdAt: number
+  sellerReply?: string
 }
 
 interface ReviewsResponse {
   average: number
   count: number
   canReview: boolean
+  isOwner?: boolean
   myReview: { rating: number; comment: string } | null
   reviews: Review[]
   error?: string
+}
+
+// The seller's public reply under one review.
+function SellerReply({
+  review,
+  isOwner,
+  onSave,
+}: {
+  review: Review
+  isOwner: boolean
+  onSave: (reviewId: string, reply: string) => Promise<void>
+}) {
+  const [open, setOpen] = useState(false)
+  const [text, setText] = useState(review.sellerReply ?? '')
+  const [busy, setBusy] = useState(false)
+
+  if (!isOwner) {
+    return review.sellerReply ? (
+      <p className="rex-pr-reply"><strong>Seller reply:</strong> {review.sellerReply}</p>
+    ) : null
+  }
+
+  return (
+    <div className="rex-pr-reply">
+      {review.sellerReply && !open && <p><strong>Your reply:</strong> {review.sellerReply}</p>}
+
+      {!open ? (
+        <button type="button" className="rex-pr-link" onClick={() => setOpen(true)}>
+          {review.sellerReply ? 'Edit reply' : 'Reply to this review'}
+        </button>
+      ) : (
+        <>
+          <textarea rows={2} maxLength={500} value={text} onChange={(e) => setText(e.target.value)} aria-label="Reply" />
+          <div className="rex-pr-actions">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={async () => {
+                setBusy(true)
+                await onSave(review.id, text)
+                setBusy(false)
+                setOpen(false)
+              }}
+            >
+              {busy ? 'Saving…' : text.trim() ? 'Post reply' : 'Remove reply'}
+            </button>
+            <button type="button" className="rex-pr-link" onClick={() => setOpen(false)}>Cancel</button>
+          </div>
+        </>
+      )}
+    </div>
+  )
 }
 
 // Reviews for ONE product. Only buyers who received it can write a review
@@ -71,6 +124,26 @@ export default function ProductReviews({
     if (!ready) return
     void load()
   }, [ready, load])
+
+  async function saveReply(reviewId: string, reply: string) {
+    if (!user) return
+
+    try {
+      const token = await user.getIdToken()
+      const response = await fetch('/api/store-ratings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ reviewId, reply }),
+      })
+      const json = (await response.json().catch(() => ({}))) as { error?: string }
+
+      if (!response.ok) throw new Error(json.error || 'Could not save your reply.')
+
+      await load()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save your reply.')
+    }
+  }
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -220,6 +293,7 @@ export default function ProductReviews({
                   <span className="rex-pr-verified">Verified buyer</span>
                 </div>
                 {review.comment && <p>{review.comment}</p>}
+                <SellerReply review={review} isOwner={!!data.isOwner} onSave={saveReply} />
               </li>
             ))}
           </ul>
