@@ -7,6 +7,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   onSnapshot,
   query,
@@ -79,6 +80,9 @@ type ProductData = {
   category: string
   imageUrl: string
   publicId: string
+  stock?: number
+  images?: string[]
+  imagePublicIds?: string[]
   status: ProductStatus
   createdAt?: { seconds?: number }
 }
@@ -267,6 +271,12 @@ export default function Marketplace() {
   const [productPrice, setProductPrice] = useState('')
   const [productCategory, setProductCategory] = useState('Fashion')
   const [productImage, setProductImage] = useState<File | null>(null)
+  // Stock: blank means "not tracked" (always available).
+  const [productStock, setProductStock] = useState('')
+  const [initialStock, setInitialStock] = useState('')
+  // Extra gallery photos: ones already saved, and new ones picked now.
+  const [keptGallery, setKeptGallery] = useState<{ url: string; publicId: string }[]>([])
+  const [newGallery, setNewGallery] = useState<File[]>([])
 
   const [savingProduct, setSavingProduct] = useState(false)
 
@@ -540,6 +550,10 @@ export default function Marketplace() {
     setProductPrice('')
     setProductCategory('Fashion')
     setProductImage(null)
+    setProductStock('')
+    setInitialStock('')
+    setKeptGallery([])
+    setNewGallery([])
     setShowProductForm(false)
   }
 
@@ -746,6 +760,31 @@ export default function Marketplace() {
       return
     }
 
+    const stockText = productStock.trim()
+    const stockValue = stockText === '' ? null : Number(stockText)
+
+    if (
+      stockValue !== null &&
+      (!Number.isInteger(stockValue) || stockValue < 0 || stockValue > 100000)
+    ) {
+      setError('Stock must be a whole number from 0 to 100000, or empty if you do not track it.')
+      return
+    }
+
+    if (keptGallery.length + newGallery.length > 4) {
+      setError('You can add up to 4 extra photos.')
+      return
+    }
+
+    for (const file of newGallery) {
+      const galleryError = validateImage(file)
+
+      if (galleryError) {
+        setError(`${file.name}: ${galleryError}`)
+        return
+      }
+    }
+
     if (productImage) {
       const imageError = validateImage(productImage)
 
@@ -789,7 +828,19 @@ export default function Marketplace() {
         publicId = existingProduct.publicId
       }
 
-      const productData = {
+      // Upload any new gallery photos, then keep the saved ones.
+      const gallery = [...keptGallery]
+
+      if (newGallery.length > 0) {
+        const token = await user.getIdToken()
+
+        for (const file of newGallery) {
+          const uploaded = await uploadImage(file, token, 'product')
+          gallery.push({ url: uploaded.secure_url, publicId: uploaded.public_id })
+        }
+      }
+
+      const productData: Record<string, unknown> = {
         ownerId: user.uid,
         storeId: user.uid,
         name: productName.trim(),
@@ -798,8 +849,20 @@ export default function Marketplace() {
         category: productCategory,
         imageUrl,
         publicId,
+        images: gallery.map((item) => item.url),
+        imagePublicIds: gallery.map((item) => item.publicId),
         status: 'Approved' as ProductStatus,
         updatedAt: serverTimestamp(),
+      }
+
+      // When editing, only touch stock if the seller changed it, so a normal edit
+      // can never overwrite stock that orders have used up in the meantime.
+      if (editingProductId) {
+        if (stockText !== initialStock.trim()) {
+          productData.stock = stockValue === null ? deleteField() : stockValue
+        }
+      } else if (stockValue !== null) {
+        productData.stock = stockValue
       }
 
       if (editingProductId) {
@@ -842,6 +905,15 @@ export default function Marketplace() {
     setProductPrice(String(product.price))
     setProductCategory(product.category)
     setProductImage(null)
+    setProductStock(typeof product.stock === 'number' ? String(product.stock) : '')
+    setInitialStock(typeof product.stock === 'number' ? String(product.stock) : '')
+    setKeptGallery(
+      (product.images ?? []).map((url, index) => ({
+        url,
+        publicId: product.imagePublicIds?.[index] ?? '',
+      })),
+    )
+    setNewGallery([])
     setShowProductForm(true)
     setError('')
     setMessage('')
@@ -1664,6 +1736,65 @@ export default function Marketplace() {
                 )}
               </div>
 
+              <label htmlFor="product-stock">Stock (how many you have)</label>
+
+              <input
+                id="product-stock"
+                type="number"
+                min={0}
+                max={100000}
+                step={1}
+                inputMode="numeric"
+                value={productStock}
+                onChange={(e) => setProductStock(e.target.value)}
+                placeholder="Leave empty if you do not track stock"
+                disabled={savingProduct}
+              />
+
+              <label htmlFor="product-gallery">Extra photos (optional, up to 4)</label>
+
+              <div className="product-image-upload">
+                <ImagePlus size={24} />
+
+                <input
+                  id="product-gallery"
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  disabled={savingProduct}
+                  onChange={(e) => {
+                    const picked = Array.from(e.target.files ?? [])
+                    setNewGallery(picked.slice(0, Math.max(0, 4 - keptGallery.length)))
+                    e.target.value = ''
+                  }}
+                />
+
+                <p>JPG, PNG or WEBP, 5MB each. Buyers see them as a gallery.</p>
+
+                {keptGallery.length > 0 && (
+                  <div className="seller-gallery-kept">
+                    {keptGallery.map((item, index) => (
+                      <span key={item.url}>
+                        <img src={item.url} alt="" />
+                        <button
+                          type="button"
+                          aria-label="Remove this photo"
+                          onClick={() =>
+                            setKeptGallery(keptGallery.filter((_, i) => i !== index))
+                          }
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                {newGallery.length > 0 && (
+                  <strong>{newGallery.length} new photo(s) selected</strong>
+                )}
+              </div>
+
               <div className="product-form-actions">
                 <button
                   type="submit"
@@ -1749,6 +1880,14 @@ export default function Marketplace() {
                       <strong className="seller-product-price">
                         {naira.format(product.price)}
                       </strong>
+
+                      <p className="seller-product-category">
+                        {typeof product.stock === 'number'
+                          ? product.stock === 0
+                            ? 'Out of stock'
+                            : `${product.stock} in stock`
+                          : 'Stock not tracked'}
+                      </p>
 
                       <div className="seller-product-actions">
                         <button
