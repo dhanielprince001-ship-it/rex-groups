@@ -398,27 +398,61 @@ export default async function handler(
       })
     })
 
-    // Tell each seller they have a new paid order (best effort, never blocks).
+    // Tell each seller about the new paid order, and send the buyer a receipt
+    // (best effort, never blocks the payment).
     if (justPaid) {
       try {
         const auth = getAuth(appInstance())
+        const naira = (value: unknown) => `NGN ${Number(value || 0).toLocaleString()}`
+        const receiptParts: string[] = []
+        let buyerEmail = ''
+        let buyerName = ''
+        let grandTotal = 0
 
         for (const id of paidSellerOrderIds) {
-          const snap = await db.collection('sellerOrders').doc(id).get()
-          const data = snap.data()
+          try {
+            const snap = await db.collection('sellerOrders').doc(id).get()
+            const data = snap.data()
 
-          if (!data?.sellerId) continue
+            if (!data) continue
 
-          const seller = await auth.getUser(String(data.sellerId))
+            const items: Array<{ name?: string; quantity?: number; lineTotal?: number }> =
+              Array.isArray(data.items) ? data.items : []
+            const lines = items
+              .map((item) => `- ${item.quantity || 1} x ${item.name || 'Item'} (${naira(item.lineTotal)})`)
+              .join('\n')
+            const place = data.deliveryLocation ? `\nDelivery to: ${data.deliveryLocation}` : ''
 
+            buyerEmail = buyerEmail || String(data.customerEmail || '')
+            buyerName = buyerName || String(data.customerName || '')
+            grandTotal += Number(data.total || 0)
+            receiptParts.push(
+              `${data.storeName || 'Seller'}\n${lines}\nDelivery fee: ${naira(data.deliveryFee)}\nSubtotal: ${naira(data.total)}`,
+            )
+
+            if (!data.sellerId) continue
+
+            const seller = await auth.getUser(String(data.sellerId))
+
+            await sendMail(
+              seller.email || '',
+              `New paid order: ${naira(data.total)}`,
+              `You have a new paid order from ${data.customerName || 'a customer'}.\n\n${lines}${place}\nOrder total: ${naira(data.total)}\n\nPlease accept it and ship it promptly. Open your seller dashboard: ${SITE}/marketplace/seller`,
+            )
+          } catch (error) {
+            console.error('Seller notification failed:', error)
+          }
+        }
+
+        if (buyerEmail && receiptParts.length) {
           await sendMail(
-            seller.email || '',
-            'New paid order on Rex Marketplace',
-            `You have a new paid order from ${data.customerName || 'a customer'} (NGN ${Number(data.total || 0).toLocaleString()}).\n\nOpen your seller dashboard to start processing it: ${SITE}/marketplace/seller`,
+            buyerEmail,
+            'Your order is confirmed',
+            `Hi ${buyerName || 'there'},\n\nThank you! Your payment was received and your order is confirmed.\n\n${receiptParts.join('\n\n')}\n\nTotal paid: ${naira(grandTotal)}\n\nWe will email you when the seller ships it. Track it any time in My orders: ${SITE}/marketplace/orders\n\nRex Groups`,
           )
         }
       } catch (error) {
-        console.error('Seller notification failed:', error)
+        console.error('Order notifications failed:', error)
       }
     }
 
