@@ -1,0 +1,8 @@
+
+.rex-discount-box { display: grid; gap: 6px; margin: 10px 0; }
+.rex-discount-row { display: flex; gap: 8px; }
+.rex-discount-row input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--rm-line, rgba(128,128,128,.5)); border-radius: 6px; background: var(--rm-paper, transparent); color: inherit; font: inherit; letter-spacing: 1px; }
+.rex-discount-row button, .rex-discount-applied button { padding: 10px 14px; border: 1px solid var(--rm-line, rgba(128,128,128,.5)); border-radius: 6px; background: transparent; color: inherit; font-weight: 700; cursor: pointer; }
+.rex-discount-row button:disabled { opacity: .55; cursor: not-allowed; }
+.rex-discount-applied { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 6px; background: var(--rm-soft, rgba(128,128,128,.1)); font-size: 14px; }
+.rex-discount-box p { margin: 0; font-size: 13px; opacity: .85; }
