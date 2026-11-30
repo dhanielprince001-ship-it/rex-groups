@@ -772,6 +772,15 @@ export default function MarketplaceOrders() {
                                       item.quantity,
                                   )}
                                 </b>
+
+                                {pack.status === 'Delivered' && item.productId && (
+                                  <Link
+                                    className="rex-item-rate"
+                                    to={`/marketplace/product/${item.productId}#reviews`}
+                                  >
+                                    Rate this product
+                                  </Link>
+                                )}
                               </li>
                             ))}
                           </ul>
