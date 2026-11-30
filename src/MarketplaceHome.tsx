@@ -21,7 +21,9 @@ import { db } from './firebase'
 import { useCart } from './CartContext'
 import ThemeToggle from './ThemeToggle'
 import { RatingSummary, Stars } from './StoreRatings'
+import HeartButton from './HeartButton'
 import './market-filters.css'
+import './market-extras.css'
 import VerifiedBadge from './VerifiedBadge'
 
 type StoreItem = {
@@ -49,6 +51,7 @@ type ProductItem = {
   category: string
   imageUrl: string
   status: string
+  stock?: number
   ratingAverage?: number
   ratingCount?: number
   createdAt?: { seconds?: number }
@@ -274,6 +277,8 @@ export default function MarketplaceHome() {
   }, [stores, search, category])
 
   function handleAddToCart(product: ProductItem, store: StoreItem) {
+    if (product.stock === 0) return
+
     addItem({
       id: product.id,
       name: product.name,
@@ -310,6 +315,7 @@ export default function MarketplaceHome() {
           <a href="#market-products">Shop products</a>
           <a href="#market-stores">Explore stores</a>
           <Link to="/marketplace/orders">My orders</Link>
+          <Link to="/marketplace/saved">Saved</Link>
           <Link to="/">Rex Groups</Link>
 
           <Link
@@ -545,12 +551,23 @@ export default function MarketplaceHome() {
                         {money.format(product.price)}
                       </strong>
 
+                      {typeof product.stock === 'number' && product.stock <= 5 && (
+                        <span className="rex-stock-tag">
+                          {product.stock === 0 ? 'Out of stock' : `Only ${product.stock} left`}
+                        </span>
+                      )}
+
+                      <HeartButton productId={product.id} className="rex-heart-float" />
+
                       <button
                         className={`rex-market-add-cart ${isAdded ? 'is-added' : ''}`}
                         type="button"
+                        disabled={product.stock === 0}
                         onClick={() => handleAddToCart(product, store)}
                       >
-                        {isAdded ? (
+                        {product.stock === 0 ? (
+                          'Out of stock'
+                        ) : isAdded ? (
                           <>
                             <Check size={17} />
                             Added to cart
