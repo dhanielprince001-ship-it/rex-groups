@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { collection, doc, getDoc, getDocs, limit, query, where } from 'firebase/firestore'
@@ -9,6 +8,7 @@ import { useCart } from './CartContext'
 import ThemeToggle from './ThemeToggle'
 import VerifiedBadge from './VerifiedBadge'
 import ProductReviews from './ProductReviews'
+import HeartButton from './HeartButton'
 import { RatingSummary } from './StoreRatings'
 import './product-page.css'
 
@@ -21,6 +21,8 @@ interface ProductData {
   price: number
   category: string
   imageUrl: string
+  stock?: number
+  images?: string[]
   ratingAverage?: number
   ratingCount?: number
 }
@@ -64,6 +66,7 @@ export default function MarketplaceProduct() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [added, setAdded] = useState(false)
+  const [activeImage, setActiveImage] = useState(0)
 
   useEffect(() => {
     let active = true
@@ -77,6 +80,7 @@ export default function MarketplaceProduct() {
 
       setLoading(true)
       setError('')
+      setActiveImage(0)
       window.scrollTo(0, 0)
 
       try {
@@ -134,6 +138,7 @@ export default function MarketplaceProduct() {
 
   function handleAdd() {
     if (!product || !store) return
+    if (product.stock === 0) return
 
     addItem({
       id: product.id,
@@ -174,6 +179,18 @@ export default function MarketplaceProduct() {
     )
   }
 
+  // Main photo first, then the seller's extra photos (only from our image host).
+  const gallery = Array.from(
+    new Set(
+      [
+        product.imageUrl,
+        ...(product.images ?? []).filter((url) => typeof url === 'string' && url.startsWith('https://res.cloudinary.com/')),
+      ].filter(Boolean),
+    ),
+  )
+  const outOfStock = product.stock === 0
+  const lowStock = typeof product.stock === 'number' && product.stock > 0 && product.stock <= 5
+
   return (
     <main className="rex-marketplace rex-store-page">
       <Header itemCount={itemCount} />
@@ -184,11 +201,29 @@ export default function MarketplaceProduct() {
         </nav>
 
         <section className="rex-pp-main">
-          <div className="rex-pp-image">
-            {product.imageUrl ? (
-              <img src={product.imageUrl} alt={product.name} />
-            ) : (
-              <ShoppingBag size={60} />
+          <div className="rex-pp-gallery">
+            <div className="rex-pp-image">
+              {gallery.length > 0 ? (
+                <img src={gallery[Math.min(activeImage, gallery.length - 1)]} alt={product.name} />
+              ) : (
+                <ShoppingBag size={60} />
+              )}
+            </div>
+
+            {gallery.length > 1 && (
+              <div className="rex-pp-thumbs">
+                {gallery.map((url, index) => (
+                  <button
+                    key={url}
+                    type="button"
+                    className={index === activeImage ? 'on' : ''}
+                    aria-label={`Show photo ${index + 1}`}
+                    onClick={() => setActiveImage(index)}
+                  >
+                    <img src={url} alt="" loading="lazy" />
+                  </button>
+                ))}
+              </div>
             )}
           </div>
 
@@ -202,12 +237,24 @@ export default function MarketplaceProduct() {
 
             <strong className="rex-pp-price">{money.format(product.price)}</strong>
 
+            {typeof product.stock === 'number' && (
+              <span className={`rex-pp-stock ${outOfStock ? 'out' : lowStock ? 'low' : ''}`}>
+                {outOfStock ? 'Out of stock' : lowStock ? `Only ${product.stock} left` : 'In stock'}
+              </span>
+            )}
+
             <p className="rex-pp-desc">{product.description}</p>
 
             <div className="rex-pp-actions">
-              <button type="button" className={`rex-pp-add ${added ? 'is-added' : ''}`} onClick={handleAdd}>
-                {added ? <><Check size={18} /> Added to cart</> : <><ShoppingBag size={18} /> Add to cart</>}
+              <button
+                type="button"
+                className={`rex-pp-add ${added ? 'is-added' : ''}`}
+                onClick={handleAdd}
+                disabled={outOfStock}
+              >
+                {outOfStock ? 'Out of stock' : added ? <><Check size={18} /> Added to cart</> : <><ShoppingBag size={18} /> Add to cart</>}
               </button>
+              <HeartButton productId={product.id} />
               <Link className="rex-pp-link" to="/marketplace/cart">View cart</Link>
             </div>
 
