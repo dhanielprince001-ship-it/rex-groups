@@ -225,7 +225,7 @@ async function runDailyJob(db: FirebaseFirestore.Firestore) {
     )
   }
 
-  // Tidy up: cancel orders that were never paid after 7 days.
+  // Tidy up: cancel orders that were never paid after 2 days (their stock is held until then).
   let expired = 0
   const unpaid = await db
     .collection('orders')
@@ -233,7 +233,7 @@ async function runDailyJob(db: FirebaseFirestore.Firestore) {
     .limit(500)
     .get()
 
-  const cutoff = Date.now() - 7 * 86_400_000
+  const cutoff = Date.now() - 2 * 86_400_000
 
   for (const item of unpaid.docs) {
     const created = item.data().createdAt
@@ -256,6 +256,8 @@ async function runDailyJob(db: FirebaseFirestore.Firestore) {
         const snaps = []
         for (const ref of refs) snaps.push(await tx.get(ref))
 
+        const release = await planRelease(tx, db, order)
+
         const now = FieldValue.serverTimestamp()
         tx.update(item.ref, { status: 'Cancelled', cancelledAt: now, cancelledBy: 'expired', updatedAt: now })
 
@@ -264,6 +266,8 @@ async function runDailyJob(db: FirebaseFirestore.Firestore) {
 
           if (snaps[index].exists) tx.update(ref, { status: 'Cancelled', cancelledAt: now, updatedAt: now })
         }
+
+        release()
 
         return true
       })
@@ -394,6 +398,46 @@ async function notifyDisputeParties(
 }
 
 
+// When an unpaid order is cancelled, give back the stock it reserved and the
+// discount code it used. Call BEFORE any writes in the transaction; the returned
+// function performs the writes.
+async function planRelease(
+  tx: FirebaseFirestore.Transaction,
+  database: FirebaseFirestore.Firestore,
+  order: Record<string, any>,
+) {
+  const reserved: string[] = Array.isArray(order.stockReserved) ? order.stockReserved : []
+  const items: Array<{ productId?: string; quantity?: number }> = Array.isArray(order.items) ? order.items : []
+  const targets: Array<{ ref: FirebaseFirestore.DocumentReference; quantity: number }> = []
+
+  for (const productId of reserved) {
+    const quantity = items
+      .filter((item) => item.productId === productId)
+      .reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)
+
+    if (quantity > 0) {
+      const ref = database.collection('products').doc(productId)
+      const snap = await tx.get(ref)
+
+      if (snap.exists) targets.push({ ref, quantity })
+    }
+  }
+
+  const code = typeof order.discountCode === 'string' ? order.discountCode : ''
+  const codeRef = code ? database.collection('discountCodes').doc(code) : null
+  const useRef = code ? database.collection('discountUses').doc(`${code}_${order.customerId}`) : null
+  const codeSnap = codeRef ? await tx.get(codeRef) : null
+
+  return () => {
+    for (const target of targets) {
+      tx.update(target.ref, { stock: FieldValue.increment(target.quantity) })
+    }
+
+    if (codeRef && codeSnap?.exists) tx.update(codeRef, { usedCount: FieldValue.increment(-1) })
+    if (useRef) tx.delete(useRef)
+  }
+}
+
 // Best-effort removal of images from Cloudinary. Never throws: the store is
 // already deleted by the time this runs, so a failure here is only reported.
 async function deleteCloudinaryImages(publicIds: string[]) {
@@ -510,6 +554,59 @@ export default async function handler(
       }
 
       await batch.commit()
+    }
+
+    // GET ?reviews=1: latest product and store reviews, for moderation.
+    if (req.method === 'GET' && req.query.reviews === '1') {
+      const [productSnap, storeSnap] = await Promise.all([
+        db.collection('productReviews').orderBy('createdAt', 'desc').limit(100).get(),
+        db.collection('storeRatings').orderBy('createdAt', 'desc').limit(100).get(),
+      ])
+
+      const productIds = [...new Set(productSnap.docs.map((item) => String(item.data().productId || '')))].filter(Boolean)
+      const productDocs = productIds.length
+        ? await db.getAll(...productIds.map((id) => db.collection('products').doc(id)))
+        : []
+      const productNames = new Map(productDocs.map((item) => [item.id, String(item.data()?.name || 'Product')]))
+
+      const storeIds = [...new Set(storeSnap.docs.map((item) => String(item.data().storeId || '')))].filter(Boolean)
+      const storeDocs = storeIds.length
+        ? await db.getAll(...storeIds.map((id) => db.collection('stores').doc(id)))
+        : []
+      const storeNames = new Map(storeDocs.map((item) => [item.id, String(item.data()?.name || 'Store')]))
+
+      const shape = (kind: 'product' | 'store', item: { id: string; data(): Record<string, any> }) => {
+        const x = item.data()
+
+        return plain({
+          id: item.id,
+          kind,
+          target: kind === 'product'
+            ? productNames.get(String(x.productId)) || 'Product'
+            : storeNames.get(String(x.storeId)) || 'Store',
+          customerName: x.customerName || 'Customer',
+          rating: Number(x.rating) || 0,
+          comment: x.comment || '',
+          sellerReply: x.sellerReply || '',
+          createdAt: x.createdAt || null,
+        })
+      }
+
+      return res.status(200).json({
+        reviews: [
+          ...productSnap.docs.map((item) => shape('product', item)),
+          ...storeSnap.docs.map((item) => shape('store', item)),
+        ],
+      })
+    }
+
+    // GET ?discounts=1: all discount codes.
+    if (req.method === 'GET' && req.query.discounts === '1') {
+      const snap = await db.collection('discountCodes').limit(200).get()
+
+      return res.status(200).json({
+        codes: snap.docs.map((item) => plain({ id: item.id, ...item.data() })),
+      })
     }
 
     // GET ?disputes=1: disputed orders (no bank or payout details), for staff.
@@ -892,6 +989,116 @@ export default async function handler(
 
       // Money held for a seller order: release it, mark it paid out,
       // hold it again, or cancel it (refund to the buyer).
+      // Remove a review and fix the average rating it counted towards.
+      if (action === 'delete-review') {
+        const kind = body.kind === 'store' ? 'store' : body.kind === 'product' ? 'product' : ''
+        const reviewId = typeof body.reviewId === 'string' ? body.reviewId.trim() : ''
+
+        if (!kind || !reviewId || reviewId.length > 200) {
+          return sendError(res, 400, 'A review is required')
+        }
+
+        const reviewRef = db.collection(kind === 'product' ? 'productReviews' : 'storeRatings').doc(reviewId)
+
+        const outcome = await db.runTransaction(async (tx) => {
+          const reviewSnap = await tx.get(reviewRef)
+
+          if (!reviewSnap.exists) return 'NOT_FOUND'
+
+          const review = reviewSnap.data()!
+          const targetRef = db
+            .collection(kind === 'product' ? 'products' : 'stores')
+            .doc(String(kind === 'product' ? review.productId : review.storeId))
+          const targetSnap = await tx.get(targetRef)
+
+          if (targetSnap.exists) {
+            const count = Math.max(0, (Number(targetSnap.data()?.ratingCount) || 0) - 1)
+            const sum = Math.max(0, (Number(targetSnap.data()?.ratingSum) || 0) - (Number(review.rating) || 0))
+
+            tx.update(targetRef, {
+              ratingCount: count,
+              ratingSum: sum,
+              ratingAverage: count > 0 ? Math.round((sum / count) * 10) / 10 : 0,
+            })
+          }
+
+          tx.delete(reviewRef)
+
+          return 'OK'
+        })
+
+        if (outcome !== 'OK') return sendError(res, 404, 'Review not found')
+
+        await audit('delete-review', reviewId, kind, String(body.reason || 'Removed by admin').slice(0, 300), { kind })
+
+        return res.status(200).json({ success: true })
+      }
+
+      // Create or update a discount code (the platform pays for discounts).
+      if (action === 'discount-save') {
+        const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : ''
+
+        if (!/^[A-Z0-9_-]{3,20}$/.test(code)) {
+          return sendError(res, 400, 'Code must be 3 to 20 letters, numbers, dash or underscore')
+        }
+
+        const type = body.type === 'fixed' ? 'fixed' : body.type === 'percent' ? 'percent' : ''
+        const value = Number(body.value)
+
+        if (!type) return sendError(res, 400, 'Choose percent or fixed amount')
+
+        if (type === 'percent' && !(Number.isFinite(value) && value >= 1 && value <= 90)) {
+          return sendError(res, 400, 'Percent must be between 1 and 90')
+        }
+
+        if (type === 'fixed' && !(Number.isFinite(value) && value >= 50 && value <= 10_000_000)) {
+          return sendError(res, 400, 'Fixed amount must be between ₦50 and ₦10,000,000')
+        }
+
+        const minOrder = body.minOrder === '' || body.minOrder === undefined ? 0 : Number(body.minOrder)
+        const maxUses = body.maxUses === '' || body.maxUses === undefined ? 0 : Number(body.maxUses)
+
+        if (!Number.isFinite(minOrder) || minOrder < 0 || minOrder > 100_000_000) {
+          return sendError(res, 400, 'Minimum order is not valid')
+        }
+
+        if (!Number.isInteger(maxUses) || maxUses < 0 || maxUses > 1_000_000) {
+          return sendError(res, 400, 'Maximum uses must be a whole number (0 means unlimited)')
+        }
+
+        let expiresAt: Timestamp | null = null
+
+        if (typeof body.expiresAt === 'string' && body.expiresAt) {
+          const when = new Date(`${body.expiresAt}T23:59:59`)
+
+          if (Number.isNaN(when.getTime())) return sendError(res, 400, 'Expiry date is not valid')
+
+          expiresAt = Timestamp.fromDate(when)
+        }
+
+        await db.collection('discountCodes').doc(code).set(
+          {
+            code,
+            type,
+            value,
+            minOrder,
+            maxUses,
+            oncePerCustomer: body.oncePerCustomer !== false,
+            expiresAt,
+            active: body.active !== false,
+            updatedAt: FieldValue.serverTimestamp(),
+          },
+          { merge: true },
+        )
+
+        // New codes start with zero uses; existing codes keep their count.
+        await db.collection('discountCodes').doc(code).set({ usedCount: FieldValue.increment(0) }, { merge: true })
+
+        await audit('discount-save', code, code, `${type} ${value}`, { code })
+
+        return res.status(200).json({ success: true })
+      }
+
       if (action === 'dispute-message') {
         const orderId = typeof body.sellerOrderId === 'string' ? body.sellerOrderId.trim() : ''
 
