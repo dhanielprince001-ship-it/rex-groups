@@ -75,6 +75,80 @@ function validText(value: unknown, maxLength: number) {
   )
 }
 
+class OrderRuleError extends Error {
+  status: number
+
+  constructor(status: number, message: string) {
+    super(message)
+    this.status = status
+  }
+}
+
+type DiscountDoc = {
+  active?: boolean
+  type?: string
+  value?: number
+  minOrder?: number
+  maxUses?: number
+  usedCount?: number
+  oncePerCustomer?: boolean
+  expiresAt?: { toMillis(): number } | null
+}
+
+const nairaText = (kobo: number) => `₦${(kobo / 100).toLocaleString()}`
+
+function normalizeCode(value: unknown): string {
+  const code = typeof value === 'string' ? value.trim().toUpperCase() : ''
+
+  return /^[A-Z0-9_-]{3,20}$/.test(code) ? code : ''
+}
+
+// Returns the discount in kobo, or throws a friendly error.
+function evaluateDiscount(
+  data: DiscountDoc | undefined,
+  usedByThisCustomer: boolean,
+  subtotalKobo: number,
+): number {
+  if (!data || data.active === false) {
+    throw new OrderRuleError(400, 'This discount code is not valid.')
+  }
+
+  if (data.expiresAt && data.expiresAt.toMillis() < Date.now()) {
+    throw new OrderRuleError(400, 'This discount code has expired.')
+  }
+
+  if (
+    Number(data.maxUses) > 0 &&
+    (Number(data.usedCount) || 0) >= Number(data.maxUses)
+  ) {
+    throw new OrderRuleError(400, 'This discount code has been fully used.')
+  }
+
+  if (data.oncePerCustomer !== false && usedByThisCustomer) {
+    throw new OrderRuleError(400, 'You have already used this discount code.')
+  }
+
+  const minKobo = Math.round((Number(data.minOrder) || 0) * 100)
+
+  if (subtotalKobo < minKobo) {
+    throw new OrderRuleError(400, `Spend at least ${nairaText(minKobo)} on products to use this code.`)
+  }
+
+  const value = Number(data.value) || 0
+
+  const discountKobo =
+    data.type === 'percent'
+      ? Math.floor((subtotalKobo * Math.min(Math.max(value, 0), 90)) / 100)
+      : Math.min(Math.round(value * 100), subtotalKobo)
+
+  // The buyer must still pay at least ₦100 for the products.
+  if (discountKobo <= 0 || subtotalKobo - discountKobo < 10000) {
+    throw new OrderRuleError(400, 'This code cannot be used on this order.')
+  }
+
+  return discountKobo
+}
+
 export default async function handler(
   req: VercelRequest,
   res: VercelResponse,
@@ -106,6 +180,55 @@ export default async function handler(
 
     const uid = decodedToken.uid
     const body = req.body || {}
+
+    // Preview a discount code against the cart (nothing is saved or used up).
+    if (body.action === 'preview-discount') {
+      const previewItems = Array.isArray(body.items) ? body.items.slice(0, 50) : []
+      const code = normalizeCode(body.discountCode)
+
+      if (!code) {
+        return res.status(200).json({ valid: false, message: 'Enter a valid discount code.' })
+      }
+
+      let subtotalKobo = 0
+
+      for (const entry of previewItems) {
+        const quantity = Number(entry?.quantity)
+
+        if (typeof entry?.productId !== 'string' || !Number.isInteger(quantity) || quantity < 1 || quantity > 20) {
+          return res.status(400).json({ error: 'Your cart contains invalid items.' })
+        }
+
+        const snap = await database.collection('products').doc(entry.productId).get()
+        const data = snap.data()
+
+        if (snap.exists && data?.status === 'Approved' && typeof data.price === 'number') {
+          subtotalKobo += Math.round(data.price * 100) * quantity
+        }
+      }
+
+      try {
+        const [codeSnap, useSnap] = await Promise.all([
+          database.collection('discountCodes').doc(code).get(),
+          database.collection('discountUses').doc(`${code}_${uid}`).get(),
+        ])
+
+        const discountKobo = evaluateDiscount(codeSnap.data(), useSnap.exists, subtotalKobo)
+
+        return res.status(200).json({
+          valid: true,
+          code,
+          discount: discountKobo / 100,
+          message: `Code applied: you save ${nairaText(discountKobo)}.`,
+        })
+      } catch (error) {
+        if (error instanceof OrderRuleError) {
+          return res.status(200).json({ valid: false, message: error.message })
+        }
+
+        throw error
+      }
+    }
 
     const address = body.shippingAddress
 
@@ -345,8 +468,61 @@ export default async function handler(
       totalSubtotalKobo += lineTotalKobo
     }
 
+    // Discount code (optional): checked now, checked again inside the order transaction.
+    const rawCode = typeof body.discountCode === 'string' ? body.discountCode.trim() : ''
+    const discountCode = rawCode ? normalizeCode(rawCode) : ''
+
+    if (rawCode && !discountCode) {
+      throw new OrderRuleError(400, 'This discount code is not valid.')
+    }
+
+    let discountPlan: {
+      code: string
+      codeRef: FirebaseFirestore.DocumentReference
+      useRef: FirebaseFirestore.DocumentReference
+      discountKobo: number
+    } | null = null
+
+    if (discountCode) {
+      const codeRef = database.collection('discountCodes').doc(discountCode)
+      const useRef = database.collection('discountUses').doc(`${discountCode}_${uid}`)
+      const [codeSnap, useSnap] = await Promise.all([codeRef.get(), useRef.get()])
+
+      discountPlan = {
+        code: discountCode,
+        codeRef,
+        useRef,
+        discountKobo: evaluateDiscount(codeSnap.data(), useSnap.exists, totalSubtotalKobo),
+      }
+    }
+
+    const discountKobo = discountPlan?.discountKobo ?? 0
+
+    // Share the discount between sellers in proportion to what they sell.
+    const discountShareByStore = new Map<string, number>()
+    {
+      let allocated = 0
+      const groupList = Array.from(sellerGroups.values())
+
+      groupList.forEach((group, index) => {
+        const share =
+          index === groupList.length - 1
+            ? discountKobo - allocated
+            : Math.floor((discountKobo * group.subtotalKobo) / totalSubtotalKobo)
+
+        allocated += share
+        discountShareByStore.set(group.sellerId, share)
+      })
+    }
+
     const orderRef = database.collection('orders').doc()
-    const batch = database.batch()
+    // Writes are collected here and saved together with the stock changes.
+    const writes: Array<[FirebaseFirestore.DocumentReference, Record<string, unknown>]> = []
+    const batch = {
+      set: (ref: FirebaseFirestore.DocumentReference, data: Record<string, unknown>) => {
+        writes.push([ref, data])
+      },
+    }
 
     // Work out each seller's delivery fee from THEIR saved price list.
     // The browser only says which location was picked; the price always
@@ -438,7 +614,8 @@ export default async function handler(
         deliveryFee: delivery.feeKobo / 100,
         deliveryZoneId: delivery.zoneId,
         deliveryLocation: delivery.location,
-        total: (group.subtotalKobo + delivery.feeKobo) / 100,
+        total: (group.subtotalKobo + delivery.feeKobo - (discountShareByStore.get(group.sellerId) ?? 0)) / 100,
+        discountShare: (discountShareByStore.get(group.sellerId) ?? 0) / 100,
         commissionPercent,
         commissionAmount: commissionKobo / 100,
         sellerNetAmount: sellerNetKobo / 100,
@@ -470,7 +647,9 @@ export default async function handler(
       subtotal: totalSubtotalKobo / 100,
       deliveryFee: totalDeliveryKobo / 100,
       deliveryDetails,
-      total: (totalSubtotalKobo + totalDeliveryKobo) / 100,
+      total: (totalSubtotalKobo + totalDeliveryKobo - discountKobo) / 100,
+      discountCode: discountPlan?.code ?? '',
+      discountAmount: discountKobo / 100,
       commissionPercent,
       commissionAmount: totalCommissionKobo / 100,
       currency: 'NGN',
@@ -488,19 +667,89 @@ export default async function handler(
       createdAt: FieldValue.serverTimestamp(),
     })
 
-    await batch.commit()
+    // Reserve stock and save the order in ONE all-or-nothing step, so two
+    // buyers can never both get the last item.
+    const reservedProducts: string[] = []
+
+    await database.runTransaction(async (tx) => {
+      reservedProducts.length = 0
+
+      const freshProducts = await Promise.all(
+        requestedItems.map((item: { productId: string }) =>
+          tx.get(database.collection('products').doc(item.productId)),
+        ),
+      )
+
+      const codeSnap = discountPlan ? await tx.get(discountPlan.codeRef) : null
+      const useSnap = discountPlan ? await tx.get(discountPlan.useRef) : null
+
+      freshProducts.forEach((snap, index) => {
+        const data = snap.data()
+        const wanted = requestedItems[index].quantity
+
+        if (!snap.exists || data?.status !== 'Approved') {
+          throw new OrderRuleError(400, 'A product in your cart is no longer available.')
+        }
+
+        if (typeof data.stock === 'number' && data.stock < wanted) {
+          throw new OrderRuleError(
+            409,
+            data.stock <= 0
+              ? `${data.name} is out of stock.`
+              : `Only ${data.stock} of ${data.name} left in stock.`,
+          )
+        }
+      })
+
+      if (discountPlan) {
+        const again = evaluateDiscount(codeSnap?.data(), !!useSnap?.exists, totalSubtotalKobo)
+
+        if (again !== discountPlan.discountKobo) {
+          throw new OrderRuleError(400, 'This discount code is no longer available.')
+        }
+      }
+
+      // All checks passed: now write.
+      freshProducts.forEach((snap, index) => {
+        const stock = snap.data()?.stock
+
+        if (typeof stock === 'number') {
+          tx.update(snap.ref, { stock: stock - requestedItems[index].quantity })
+          reservedProducts.push(snap.id)
+        }
+      })
+
+      if (discountPlan) {
+        tx.update(discountPlan.codeRef, { usedCount: FieldValue.increment(1) })
+        tx.set(discountPlan.useRef, {
+          code: discountPlan.code,
+          customerId: uid,
+          orderId: orderRef.id,
+          createdAt: FieldValue.serverTimestamp(),
+        })
+      }
+
+      for (const [ref, data] of writes) {
+        tx.set(ref, ref.path === orderRef.path ? { ...data, stockReserved: reservedProducts } : data)
+      }
+    })
 
     return res.status(201).json({
       success: true,
       orderId: orderRef.id,
       subtotal: totalSubtotalKobo / 100,
       deliveryFee: totalDeliveryKobo / 100,
-      total: (totalSubtotalKobo + totalDeliveryKobo) / 100,
+      discountAmount: discountKobo / 100,
+      total: (totalSubtotalKobo + totalDeliveryKobo - discountKobo) / 100,
       commissionAmount: totalCommissionKobo / 100,
       commissionPercent,
       status: 'Awaiting Payment',
     })
   } catch (error) {
+    if (error instanceof OrderRuleError) {
+      return res.status(error.status).json({ error: error.message })
+    }
+
     console.error('Order creation error:', error)
 
     return res.status(500).json({
