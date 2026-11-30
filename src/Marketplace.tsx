@@ -9,6 +9,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  type FieldValue,
   onSnapshot,
   query,
   serverTimestamp,
@@ -840,7 +841,10 @@ export default function Marketplace() {
         }
       }
 
-      const productData: Record<string, unknown> = {
+      const productData: Record<
+        string,
+        FieldValue | string | number | string[] | undefined
+      > = {
         ownerId: user.uid,
         storeId: user.uid,
         name: productName.trim(),
