@@ -12,3 +12,5 @@
 .quick-rate-stars { color: #e0a800; letter-spacing: 2px; }
 .quick-rate-error { color: #c2410c; font-size: 13px; }
 .quick-rate.done { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+.rex-item-rate { font-size: 12px; font-weight: 700; color: var(--rm-accent-ink, #648b16); white-space: nowrap; }
+.rex-market-product-info h3 a { color: inherit; text-decoration: none; }
