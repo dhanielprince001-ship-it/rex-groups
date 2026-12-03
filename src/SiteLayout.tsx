@@ -9,6 +9,7 @@ import { useTheme } from './ThemeContext'
 import ThemeToggle from './ThemeToggle'
 
 import { AuthButton } from './AuthPanel'
+import { useStaffRole } from './bds/useStaffRole'
 import { EMAIL, NAV_LINKS, SOCIALS } from './siteConfig'
 
 const MOBILE_QUERY = '(max-width: 900px)'
@@ -41,6 +42,7 @@ export default function SiteLayout() {
   const isMobile = useIsMobile()
 
   const { theme } = useTheme()
+  const { role: staffRole } = useStaffRole()
   const [menuOpen, setMenuOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(!loaderAlreadyShown)
 
@@ -142,7 +144,9 @@ export default function SiteLayout() {
           className={menuOpen ? 'nav open' : 'nav'}
           aria-hidden={isMobile && !menuOpen ? true : undefined}
         >
-          {NAV_LINKS.map(({ label, to }, index) => (
+          {NAV_LINKS.filter(
+            ({ label }) => label !== 'Admin' || staffRole !== '',
+          ).map(({ label, to }, index) => (
             <Link
               key={label}
               to={to}
