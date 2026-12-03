@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -18,6 +18,7 @@ import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
 import { db } from './firebase'
 import { AuthSection, useAuth } from './AuthPanel'
 import AdminDashboard from './AdminDashboard'
+import { useStaffRole } from './bds/useStaffRole'
 import Reviews from './Reviews'
 import {
   EMAIL,
@@ -154,6 +155,11 @@ function getEnquirySource() {
 
 export default function HomePage() {
   const { user } = useAuth()
+  const { role: staffRole } = useStaffRole()
+  const { hash } = useLocation()
+  // The admin area is only part of the page for staff, or when someone
+  // opens it directly with /#admin (so admins can still sign in to reach it).
+  const showAdmin = staffRole !== '' || hash === '#admin'
 
   const [sent, setSent] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -773,7 +779,7 @@ export default function HomePage() {
 
         <Reviews />
 
-        <AdminDashboard />
+        {showAdmin && <AdminDashboard />}
     </>
   )
 }
