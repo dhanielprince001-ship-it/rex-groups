@@ -3562,6 +3562,7 @@ h2 em {
 .marketplace-page {
   min-height: calc(100vh - 86px);
   min-height: calc(100dvh - 86px);
+  min-height: calc(100dvh - 86px);
 }
 
 .marketplace-page .marketplace-section {
@@ -3655,6 +3656,8 @@ h2 em {
   --muted: var(--rm-muted);
 
   min-height: 100vh;
+
+  min-height: 100dvh;
   background: var(--rm-bg);
   color: var(--rm-ink);
   font-family: 'DM Sans', system-ui, sans-serif;
@@ -4423,6 +4426,7 @@ html[data-theme=dark] .rex-marketplace {
 
 .rex-cart-page {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--rm-bg);
   color: var(--rm-ink);
 }
@@ -4766,6 +4770,7 @@ html[data-theme=dark] .rex-marketplace {
 
 .rex-store-page {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--rm-bg);
   color: var(--rm-ink);
 }
@@ -5018,6 +5023,7 @@ html[data-theme=dark] .rex-marketplace {
 
 .rex-checkout-page {
   min-height: 100vh;
+  min-height: 100dvh;
   background: var(--background, #fff);
 }
 
@@ -6866,4 +6872,18 @@ html[data-theme=dark] .rex-marketplace {
   color: var(--muted);
   max-width: 460px;
   margin: 0 0 28px;
+}
+
+
+/* Phones: keep the floating "Track my order" button from covering the
+   bottom of the cart and checkout, and keep "My orders" reachable. */
+@media (max-width: 600px) {
+  .rex-cart-content,
+  .rex-checkout-content {
+    padding-bottom: 130px;
+  }
+
+  .rex-market-nav > a[href="/marketplace/orders"] {
+    display: inline-flex;
+  }
 }
