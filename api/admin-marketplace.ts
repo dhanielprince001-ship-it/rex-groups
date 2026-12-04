@@ -692,6 +692,215 @@ export default async function handler(
       })
     }
 
+    // GET ?overview=1: headline figures for the admin Overview (admin only).
+    if (req.method === 'GET' && req.query.overview === '1') {
+      const DAY = 86_400_000
+      const now = new Date()
+      const toMs = (value: unknown) =>
+        value instanceof Timestamp ? (value as Timestamp).toMillis() : 0
+      const monthKey = (ms: number) => {
+        const d = new Date(ms)
+        return `${d.getUTCFullYear()}-${d.getUTCMonth()}`
+      }
+      const dayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+      const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+      const pct = (current: number, previous: number) =>
+        previous > 0 ? Math.round(((current - previous) / previous) * 1000) / 10 : null
+
+      const [ordersSnap, ordersCount, profilesCount, refundsSnap] = await Promise.all([
+        db.collection('orders').orderBy('createdAt', 'desc').limit(1000).get(),
+        db.collection('orders').count().get(),
+        db.collection('profiles').count().get(),
+        db.collection('refunds').orderBy('createdAt', 'desc').limit(500).get(),
+      ])
+
+      type Line = { productId?: string; name?: string; imageUrl?: string; unitPrice?: number; quantity?: number }
+
+      const paid = ordersSnap.docs
+        .map((item) => {
+          const x = item.data()
+          return {
+            ms: toMs(x.createdAt),
+            paid: x.paymentStatus === 'Paid',
+            total: Number(x.total) || 0,
+            commission: Number(x.commissionAmount) || 0,
+            customerId: String(x.customerId || ''),
+            customerName: String(x.customerName || 'Customer'),
+            items: (Array.isArray(x.items) ? x.items : []) as Line[],
+            place: String(x.shippingAddress?.state || x.shippingAddress?.city || '').trim(),
+          }
+        })
+        .filter((order) => order.paid && order.ms > 0)
+
+      // Revenue per month, last 9 months.
+      const monthly: Array<{ label: string; value: number }> = []
+      const monthTotals = new Map<string, number>()
+      const monthOrders = new Map<string, number>()
+
+      for (const order of paid) {
+        const key = monthKey(order.ms)
+        monthTotals.set(key, (monthTotals.get(key) || 0) + order.total)
+        monthOrders.set(key, (monthOrders.get(key) || 0) + 1)
+      }
+
+      for (let back = 8; back >= 0; back -= 1) {
+        const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1))
+        monthly.push({
+          label: MONTHS[d.getUTCMonth()],
+          value: monthTotals.get(`${d.getUTCFullYear()}-${d.getUTCMonth()}`) || 0,
+        })
+      }
+
+      const thisKey = monthKey(now.getTime())
+      const lastKey = monthKey(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
+      const revenueThis = monthTotals.get(thisKey) || 0
+      const revenueLast = monthTotals.get(lastKey) || 0
+      const ordersThis = monthOrders.get(thisKey) || 0
+      const ordersLast = monthOrders.get(lastKey) || 0
+
+      // Customers: first-time buyers vs people who came back.
+      const perCustomer = new Map<string, number>()
+      for (const order of paid) {
+        if (order.customerId) {
+          perCustomer.set(order.customerId, (perCustomer.get(order.customerId) || 0) + 1)
+        }
+      }
+      const returning = Array.from(perCustomer.values()).filter((n) => n > 1).length
+      const buyers = perCustomer.size
+
+      // Paid orders per day, last 30 days.
+      const perDay = new Map<string, number>()
+      const unitsPerDay = new Map<string, number>()
+      const returnsPerDay = new Map<string, number>()
+
+      for (const order of paid) {
+        const key = dayKey(order.ms)
+        perDay.set(key, (perDay.get(key) || 0) + 1)
+        unitsPerDay.set(
+          key,
+          (unitsPerDay.get(key) || 0) +
+            order.items.reduce((sum, line) => sum + (Number(line.quantity) || 0), 0),
+        )
+      }
+
+      for (const item of refundsSnap.docs) {
+        const ms = toMs(item.data().createdAt)
+        if (ms > 0) {
+          const key = dayKey(ms)
+          returnsPerDay.set(key, (returnsPerDay.get(key) || 0) + 1)
+        }
+      }
+
+      const dayLabel = (ms: number) => {
+        const d = new Date(ms)
+        return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`
+      }
+
+      const ordersTrend = Array.from({ length: 30 }, (_, i) => {
+        const ms = now.getTime() - (29 - i) * DAY
+        return { label: dayLabel(ms), value: perDay.get(dayKey(ms)) || 0 }
+      })
+
+      const salesDaily = Array.from({ length: 14 }, (_, i) => {
+        const ms = now.getTime() - (13 - i) * DAY
+        return {
+          label: dayLabel(ms),
+          sold: unitsPerDay.get(dayKey(ms)) || 0,
+          returns: returnsPerDay.get(dayKey(ms)) || 0,
+        }
+      })
+
+      // Latest purchases.
+      const recent = paid.slice(0, 5).map((order) => ({
+        name: order.customerName,
+        product: order.items[0]?.name
+          ? `${order.items[0].name}${order.items.length > 1 ? ` +${order.items.length - 1} more` : ''}`
+          : 'Order',
+        amount: order.total,
+        at: order.ms,
+      }))
+
+      // Where orders are delivered.
+      const places = new Map<string, number>()
+      for (const order of paid) {
+        if (order.place) places.set(order.place, (places.get(order.place) || 0) + 1)
+      }
+      const placeTotal = Array.from(places.values()).reduce((a, b) => a + b, 0)
+      const locations = Array.from(places.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 5)
+        .map(([place, count]) => ({
+          place,
+          count,
+          share: placeTotal ? Math.round((count / placeTotal) * 100) : 0,
+        }))
+
+      // Best-selling products, with the stock left.
+      const sales = new Map<string, { name: string; imageUrl: string; price: number; sold: number }>()
+      for (const order of paid) {
+        for (const line of order.items) {
+          if (!line.productId) continue
+          const row = sales.get(line.productId) || {
+            name: String(line.name || 'Product'),
+            imageUrl: String(line.imageUrl || ''),
+            price: Number(line.unitPrice) || 0,
+            sold: 0,
+          }
+          row.sold += Number(line.quantity) || 0
+          sales.set(line.productId, row)
+        }
+      }
+      const topIds = Array.from(sales.entries())
+        .sort((a, b) => b[1].sold - a[1].sold)
+        .slice(0, 5)
+      const productDocs = topIds.length
+        ? await db.getAll(...topIds.map(([id]) => db.collection('products').doc(id)))
+        : []
+      const products = topIds.map(([id, row], index) => {
+        const stock = productDocs[index]?.data()?.stock
+        return {
+          id,
+          ...row,
+          stock: typeof stock === 'number' ? stock : null,
+        }
+      })
+
+      res.setHeader('Cache-Control', 'no-store')
+
+      return res.status(200).json({
+        currency: 'NGN',
+        generatedAt: now.getTime(),
+        // Figures use the latest 1000 orders; flag it if there are more.
+        partial: ordersCount.data().count > ordersSnap.size,
+        revenue: {
+          total: paid.reduce((sum, order) => sum + order.total, 0),
+          commission: paid.reduce((sum, order) => sum + order.commission, 0),
+          thisMonth: revenueThis,
+          lastMonth: revenueLast,
+          change: pct(revenueThis, revenueLast),
+          monthly,
+        },
+        customers: {
+          registered: profilesCount.data().count,
+          buyers,
+          returning,
+          firstTime: Math.max(0, buyers - returning),
+        },
+        orders: {
+          total: ordersCount.data().count,
+          paid: paid.length,
+          thisMonth: ordersThis,
+          lastMonth: ordersLast,
+          change: pct(ordersThis, ordersLast),
+          trend: ordersTrend,
+        },
+        recent,
+        locations,
+        salesDaily,
+        products,
+      })
+    }
+
     // GET ?thread=<id>: any dispute conversation.
     if (req.method === 'GET' && typeof req.query.thread === 'string') {
       return res.status(200).json({
