@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { lazy, Suspense, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import {
   ArrowRight,
@@ -17,7 +17,6 @@ import {
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
 import { db } from './firebase'
 import { AuthSection, useAuth } from './AuthPanel'
-import AdminDashboard from './AdminDashboard'
 import { useStaffRole } from './bds/useStaffRole'
 import Reviews from './Reviews'
 import {
@@ -28,6 +27,13 @@ import {
   EMAILJS_TEMPLATE_ID,
   EMAILJS_PUBLIC_KEY,
 } from './siteConfig'
+
+// The admin area is large and only staff use it, so it loads on demand.
+const AdminDashboard = lazy(() => import('./AdminDashboard'))
+
+const ENQUIRY_COOLDOWN_MS = 60_000
+const ENQUIRY_MIN_FILL_MS = 3_000
+const ENQUIRY_LAST_KEY = 'rex-enquiry-last'
 
 const SERVICE_OPTIONS = [
   'Website Development',
@@ -164,6 +170,8 @@ export default function HomePage() {
   const [sent, setSent] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [contactError, setContactError] = useState('')
+  // When the form appeared: real people take a few seconds, bots do not.
+  const openedAt = useRef(Date.now())
 
   async function handleContact(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
@@ -184,6 +192,32 @@ export default function HomePage() {
 
     setSent(false)
     setContactError('')
+
+    // Spam guard 1: a hidden field real visitors never see or fill in.
+    // Bots fill it, so we quietly pretend it worked and send nothing.
+    if (field('website')) {
+      setSent(true)
+      form.reset()
+      return
+    }
+
+    // Spam guard 2: submitted faster than a person could type it.
+    if (Date.now() - openedAt.current < ENQUIRY_MIN_FILL_MS) {
+      setContactError('Please review your details for a moment, then send again.')
+      return
+    }
+
+    // Spam guard 3: one enquiry per minute from the same browser.
+    try {
+      const last = Number(localStorage.getItem(ENQUIRY_LAST_KEY) || 0)
+
+      if (Date.now() - last < ENQUIRY_COOLDOWN_MS) {
+        setContactError('You just sent an enquiry. Please wait a minute before sending another.')
+        return
+      }
+    } catch {
+      // Storage unavailable: skip the cooldown rather than block a real visitor.
+    }
 
     if (!db) {
       setContactError(
@@ -260,8 +294,15 @@ export default function HomePage() {
         console.error('EmailJS notification failed:', emailError)
       }
 
+      try {
+        localStorage.setItem(ENQUIRY_LAST_KEY, String(Date.now()))
+      } catch {
+        // Ignore: the cooldown is only a convenience guard.
+      }
+
       setSent(true)
       form.reset()
+      openedAt.current = Date.now()
     } catch (error) {
       console.error('Enquiry submission failed:', error)
 
@@ -708,6 +749,28 @@ export default function HomePage() {
                 />
               </label>
 
+              {/* Honeypot: hidden from people, tempting to bots. */}
+              <div
+                aria-hidden="true"
+                style={{
+                  position: 'absolute',
+                  left: '-9999px',
+                  width: 1,
+                  height: 1,
+                  overflow: 'hidden',
+                }}
+              >
+                <label>
+                  Leave this field empty
+                  <input
+                    type="text"
+                    name="website"
+                    tabIndex={-1}
+                    autoComplete="off"
+                  />
+                </label>
+              </div>
+
               <button
                 className="button button-primary submit-btn"
                 type="submit"
@@ -779,7 +842,11 @@ export default function HomePage() {
 
         <Reviews />
 
-        {showAdmin && <AdminDashboard />}
+        {showAdmin && (
+          <Suspense fallback={null}>
+            <AdminDashboard />
+          </Suspense>
+        )}
     </>
   )
 }
