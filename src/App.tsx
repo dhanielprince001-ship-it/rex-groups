@@ -1,25 +1,48 @@
 
-import { useEffect, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, type ReactNode } from 'react'
 import { Link, Route, Routes, useLocation } from 'react-router-dom'
 
 import SiteLayout from './SiteLayout'
 import HomePage from './HomePage'
-import BusinessDigitalSolutionsPage from './BusinessDigitalSolutionsPage'
-import ClientDashboard from './ClientDashboard'
 import ErrorBoundary from './ErrorBoundary'
-import MarketplaceProduct from './MarketplaceProduct'
-import MarketplaceSaved from './MarketplaceSaved'
 import { WishlistProvider } from './WishlistContext'
-import AdminBdsDashboard from './AdminBdsDashboard'
-import MarketplacePage from './MarketplacePage'
-import MarketplaceHome from './MarketplaceHome'
-import MarketplaceCart from './MarketplaceCart'
-import MarketplaceStore from './MarketplaceStore'
-import MarketplaceCheckout from './MarketplaceCheckout'
-import MarketplaceOrders from './MarketplaceOrders'
 import TrackOrderButton from './TrackOrderButton'
 import { CartProvider } from './CartContext'
 import { ThemeProvider } from './ThemeContext'
+
+
+// Pages load on demand, so the home page does not download the whole
+// marketplace and admin code up front.
+const BusinessDigitalSolutionsPage = lazy(() => import('./BusinessDigitalSolutionsPage'))
+const ClientDashboard = lazy(() => import('./ClientDashboard'))
+const MarketplaceProduct = lazy(() => import('./MarketplaceProduct'))
+const MarketplaceSaved = lazy(() => import('./MarketplaceSaved'))
+const AdminBdsDashboard = lazy(() => import('./AdminBdsDashboard'))
+const MarketplacePage = lazy(() => import('./MarketplacePage'))
+const MarketplaceHome = lazy(() => import('./MarketplaceHome'))
+const MarketplaceCart = lazy(() => import('./MarketplaceCart'))
+const MarketplaceStore = lazy(() => import('./MarketplaceStore'))
+const MarketplaceCheckout = lazy(() => import('./MarketplaceCheckout'))
+const MarketplaceOrders = lazy(() => import('./MarketplaceOrders'))
+
+function PageLoading() {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      style={{
+        minHeight: '60vh',
+        display: 'grid',
+        placeItems: 'center',
+        opacity: 0.7,
+        fontSize: 14,
+        letterSpacing: '0.08em',
+      }}
+    >
+      Loading…
+    </div>
+  )
+}
 
 const BASE_TITLE = 'Rex Groups'
 
@@ -148,6 +171,7 @@ export default function App() {
         <RouteEffects />
 
         <RouteBoundary>
+        <Suspense fallback={<PageLoading />}>
         <Routes>
           <Route element={<SiteLayout />}>
             <Route index element={<HomePage />} />
@@ -238,6 +262,7 @@ export default function App() {
             }
           />
         </Routes>
+        </Suspense>
         </RouteBoundary>
         </WishlistProvider>
       </CartProvider>
