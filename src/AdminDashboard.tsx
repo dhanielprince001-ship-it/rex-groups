@@ -1159,7 +1159,7 @@ export default function AdminDashboard() {
               <article className="admin-customer" key={customer.id}>
                 <div className="admin-customer-profile">
                   {customer.photoURL ? (
-                    <img
+                    <img loading="lazy" decoding="async"
                       src={customer.photoURL}
                       alt=""
                       className="admin-customer-avatar"
