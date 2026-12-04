@@ -757,7 +757,7 @@ export default function MarketplaceOrders() {
                             {pack.items.map((item, index) => (
                               <li key={`${item.productId}-${index}`}>
                                 {item.imageUrl ? (
-                                  <img src={item.imageUrl} alt="" />
+                                  <img loading="lazy" decoding="async" src={item.imageUrl} alt="" />
                                 ) : (
                                   <ShoppingBag size={18} />
                                 )}
