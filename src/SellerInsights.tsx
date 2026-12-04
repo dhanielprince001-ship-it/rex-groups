@@ -310,7 +310,7 @@ export default function SellerInsights({
                   {sold.rows.map((row) => (
                     <article className="seller-sold-row" key={row.productId}>
                       {row.imageUrl ? (
-                        <img src={row.imageUrl} alt={row.name} />
+                        <img loading="lazy" decoding="async" src={row.imageUrl} alt={row.name} />
                       ) : (
                         <div className="seller-sold-placeholder">
                           <Package size={22} />
