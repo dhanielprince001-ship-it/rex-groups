@@ -1109,7 +1109,7 @@ export default function Marketplace() {
             <label htmlFor="store-logo">Store Logo</label>
 
             {store?.logoUrl && !storeLogo && (
-              <img
+              <img loading="lazy" decoding="async"
                 className="store-image-preview store-logo-preview"
                 src={store.logoUrl}
                 alt="Current store logo"
@@ -1139,7 +1139,7 @@ export default function Marketplace() {
             <label htmlFor="store-cover">Store Cover / Banner</label>
 
             {store?.coverUrl && !storeCover && (
-              <img
+              <img loading="lazy" decoding="async"
                 className="store-image-preview store-cover-preview"
                 src={store.coverUrl}
                 alt="Current store cover"
@@ -1364,7 +1364,7 @@ export default function Marketplace() {
                           key={`${item.productId}-${index}`}
                         >
                           {item.imageUrl && (
-                            <img
+                            <img loading="lazy" decoding="async"
                               src={item.imageUrl}
                               alt={item.name}
                             />
@@ -1779,7 +1779,7 @@ export default function Marketplace() {
                   <div className="seller-gallery-kept">
                     {keptGallery.map((item, index) => (
                       <span key={item.url}>
-                        <img src={item.url} alt="" />
+                        <img loading="lazy" decoding="async" src={item.url} alt="" />
                         <button
                           type="button"
                           aria-label="Remove this photo"
@@ -1863,7 +1863,7 @@ export default function Marketplace() {
                     className="seller-product-card"
                     key={product.id}
                   >
-                    <img
+                    <img loading="lazy" decoding="async"
                       src={product.imageUrl}
                       alt={product.name}
                     />
