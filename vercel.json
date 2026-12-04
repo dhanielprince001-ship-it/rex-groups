@@ -1,6 +1,22 @@
 {
   "rewrites": [
     {
+      "source": "/api/seller-delivery",
+      "destination": "/api/seller?resource=delivery"
+    },
+    {
+      "source": "/api/seller-enquiries",
+      "destination": "/api/seller?resource=enquiries"
+    },
+    {
+      "source": "/api/seller-orders",
+      "destination": "/api/seller?resource=orders"
+    },
+    {
+      "source": "/api/seller-verification",
+      "destination": "/api/seller?resource=verification"
+    },
+    {
       "source": "/__/auth/:path*",
       "destination": "https://rex-groups.firebaseapp.com/__/auth/:path*"
     },
