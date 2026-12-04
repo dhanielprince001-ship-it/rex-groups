@@ -63,7 +63,7 @@ export default function MarketplaceCart() {
                 <article className="rex-cart-item" key={item.id}>
                   <div className="rex-cart-item-image">
                     {item.imageUrl ? (
-                      <img src={item.imageUrl} alt={item.name} />
+                      <img loading="lazy" decoding="async" src={item.imageUrl} alt={item.name} />
                     ) : (
                       <ShoppingBag size={28} />
                     )}
