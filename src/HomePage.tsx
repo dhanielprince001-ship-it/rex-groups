@@ -87,6 +87,14 @@ const PROJECTS = [
       brand: 'ATELIER / 01',
       headline: 'Style your story.',
       cta: 'DISCOVER THE COLLECTION',
+      url: 'atelier.co',
+      nav: ['New', 'Women', 'Men'],
+      button: 'Shop now',
+      blocks: [
+        { title: 'Linen Shirt', meta: '₦18,500' },
+        { title: 'Wide Trousers', meta: '₦24,000' },
+        { title: 'Canvas Tote', meta: '₦9,800' },
+      ],
     },
   },
   {
@@ -98,6 +106,14 @@ const PROJECTS = [
       brand: 'THE BEAUTY ROOM',
       headline: 'Your time to glow.',
       cta: 'EXPLORE OUR SERVICES',
+      url: 'thebeautyroom.co',
+      nav: ['Services', 'Prices', 'Book'],
+      button: 'Book now',
+      blocks: [
+        { title: 'Facial', meta: '60 min' },
+        { title: 'Lashes', meta: '90 min' },
+        { title: 'Nails', meta: '45 min' },
+      ],
     },
   },
   {
@@ -109,6 +125,14 @@ const PROJECTS = [
       brand: 'NORTHSTAR CO.',
       headline: 'Move business forward.',
       cta: 'BUILT FOR WHAT IS NEXT',
+      url: 'northstar.co',
+      nav: ['About', 'Services', 'Contact'],
+      button: 'Get in touch',
+      blocks: [
+        { title: 'Strategy', meta: 'Clear plans' },
+        { title: 'Delivery', meta: 'On time' },
+        { title: 'Support', meta: 'Ongoing' },
+      ],
     },
   },
 ]
@@ -522,7 +546,16 @@ export default function HomePage() {
             </p>
           </div>
 
-          <div className="project-grid">
+          <p className="project-hint" aria-hidden="true">
+            Swipe to see more →
+          </p>
+
+          <div
+            className="project-grid"
+            role="region"
+            aria-label="Concept projects"
+            tabIndex={0}
+          >
             {PROJECTS.map((p, i) => (
               <article className="project-card" key={p.title}>
                 <div
@@ -534,12 +567,34 @@ export default function HomePage() {
                       <i />
                       <i />
                       <i />
+                      <em>{p.mock.url}</em>
                     </div>
 
-                    <div className="visual-content">
-                      <span>{p.mock.brand}</span>
-                      <b>{p.mock.headline}</b>
-                      <small>{p.mock.cta}</small>
+                    <div className="mini-site">
+                      <div className="mini-nav">
+                        <strong>{p.mock.brand}</strong>
+                        <span>
+                          {p.mock.nav.map((item) => (
+                            <i key={item}>{item}</i>
+                          ))}
+                        </span>
+                      </div>
+
+                      <div className="mini-hero">
+                        <small>{p.mock.cta}</small>
+                        <b>{p.mock.headline}</b>
+                        <u className="mini-btn">{p.mock.button}</u>
+                      </div>
+
+                      <div className="mini-blocks">
+                        {p.mock.blocks.map((block) => (
+                          <div key={block.title}>
+                            <i className="mini-tile" />
+                            <span>{block.title}</span>
+                            <small>{block.meta}</small>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
 
@@ -567,6 +622,143 @@ export default function HomePage() {
                 </div>
               </article>
             ))}
+          </div>
+
+          <div className="live-block">
+            <div className="section-kicker">LIVE WORK BY REX GROUPS</div>
+            <p className="live-intro">
+              Real software we built and run ourselves, not concepts.
+            </p>
+
+            <div className="live-grid">
+              <article className="project-card">
+                <div className="project-visual live" aria-hidden="true">
+                  <div className="visual-window">
+                    <div className="window-bar">
+                      <i />
+                      <i />
+                      <i />
+                      <em>rex-groups.vercel.app</em>
+                    </div>
+
+                    <div className="mini-site">
+                      <div className="mini-nav">
+                        <strong>REX MARKETPLACE</strong>
+                        <span>
+                          <i>Search</i>
+                          <i>Cart</i>
+                        </span>
+                      </div>
+
+                      <div className="mk-chips">
+                        <b>All</b>
+                        <i>Fashion</i>
+                        <i>Tech</i>
+                        <i>Home</i>
+                      </div>
+
+                      <div className="mk-products">
+                        {[0, 1, 2, 3].map((n) => (
+                          <div key={n}>
+                            <i className="mini-tile" />
+                            <u />
+                            <u />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <span className="project-number">LIVE</span>
+                </div>
+
+                <div className="project-info">
+                  <div>
+                    <span>LIVE PROJECT</span>
+                    <h3>Rex Groups Marketplace</h3>
+                    <p>
+                      A working multi-seller marketplace with secure
+                      payments, seller stores and order tracking.
+                    </p>
+                  </div>
+
+                  <Link
+                    to="/marketplace"
+                    aria-label="Visit the live Rex Groups Marketplace"
+                  >
+                    <ArrowUpRight size={20} aria-hidden="true" />
+                  </Link>
+                </div>
+              </article>
+
+              <article className="project-card">
+                <div className="project-visual dash" aria-hidden="true">
+                  <div className="visual-window">
+                    <div className="window-bar">
+                      <i />
+                      <i />
+                      <i />
+                      <em>admin overview</em>
+                    </div>
+
+                    <div className="mini-site">
+                      <div className="mini-nav">
+                        <strong>OVERVIEW</strong>
+                        <span>
+                          <i>Orders</i>
+                          <i>Sellers</i>
+                        </span>
+                      </div>
+
+                      <div className="db-kpis">
+                        {['Sales', 'Customers', 'Orders'].map((label) => (
+                          <div key={label}>
+                            <small>{label}</small>
+                            <u />
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="db-body">
+                        <div className="db-bars">
+                          {[40, 62, 48, 80, 58, 92, 70].map((h, i) => (
+                            <span key={i} style={{ height: `${h}%` }} />
+                          ))}
+                        </div>
+
+                        <div className="db-places">
+                          {[90, 64, 38].map((w) => (
+                            <div key={w}>
+                              <span style={{ width: `${w}%` }} />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <span className="project-number">LIVE</span>
+                </div>
+
+                <div className="project-info">
+                  <div>
+                    <span>BUILT FOR THE MARKETPLACE</span>
+                    <h3>Admin Dashboard</h3>
+                    <p>
+                      A control centre for sales, orders, sellers and
+                      customer support, used to run the marketplace.
+                    </p>
+                  </div>
+
+                  <a
+                    href="#contact"
+                    aria-label="Ask about a dashboard like this"
+                  >
+                    <ArrowUpRight size={20} aria-hidden="true" />
+                  </a>
+                </div>
+              </article>
+            </div>
           </div>
         </section>
 
