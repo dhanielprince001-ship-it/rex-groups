@@ -3,7 +3,7 @@ import { cert, getApps, initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { getFirestore, FieldValue, Timestamp } from 'firebase-admin/firestore'
 import { v2 as cloudinary } from 'cloudinary'
-import { timingSafeEqual } from 'node:crypto'
+import { createHash, timingSafeEqual } from 'node:crypto'
 
 const ADMIN_UID = '5Rt0Jsf9wdQ8eB8BoWINKTdQPve2'
 
@@ -155,6 +155,323 @@ async function releaseDuePayouts(db: FirebaseFirestore.Firestore) {
 }
 
 
+// ---------- Automatic seller payouts through Paystack Transfers ----------
+//
+// Off by default. Turn on with AUTO_PAYOUTS=yes. It needs a Paystack business
+// that is allowed to use Transfers, "confirm transfers with OTP" switched off in
+// Paystack settings, and enough balance. Anything that cannot be paid
+// automatically stays "Released" so it can still be paid by hand.
+//
+// Safety rules built in:
+//  - only orders that are Paid and Released are ever sent;
+//  - the seller's bank details must be Verified by an admin;
+//  - one transfer at a time per order (claimed in a transaction);
+//  - every transfer has its own reference, so Paystack refuses duplicates;
+//  - when it is unclear whether a transfer went out, it is checked with Paystack
+//    before any retry, so a seller is never paid twice;
+//  - a single payout above AUTO_PAYOUT_MAX_NGN (default 500,000) is left for a human.
+
+type PayoutResult = {
+  result: 'paid' | 'sending' | 'skipped' | 'failed'
+  message: string
+}
+
+function autoPayoutsOn() {
+  const secret = process.env.PAYSTACK_SECRET_KEY || ''
+
+  if (process.env.AUTO_PAYOUTS !== 'yes') return false
+  if (secret.startsWith('sk_test_')) return true
+
+  return secret.startsWith('sk_live_') && process.env.PAYMENTS_GO_LIVE === 'yes'
+}
+
+async function paystackRequest(path: string, method: 'GET' | 'POST', body?: unknown) {
+  const response = await fetch(`https://api.paystack.co${path}`, {
+    method,
+    headers: {
+      Authorization: `Bearer ${process.env.PAYSTACK_SECRET_KEY}`,
+      'Content-Type': 'application/json',
+    },
+    body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(9000),
+  })
+
+  const data = (await response.json().catch(() => ({}))) as any
+
+  return { ok: response.ok && data.status === true, status: response.status, data }
+}
+
+async function payOutSellerOrder(db: FirebaseFirestore.Firestore, sellerOrderId: string): Promise<PayoutResult> {
+  if (!autoPayoutsOn()) {
+    return { result: 'skipped', message: 'Automatic payouts are switched off.' }
+  }
+
+  const ref = db.collection('sellerOrders').doc(sellerOrderId)
+  const limitNaira = Number(process.env.AUTO_PAYOUT_MAX_NGN) || 500_000
+
+  // 1. Claim the payout so two requests can never send it twice.
+  const claim = await db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref)
+    const order = snap.data()
+
+    if (!order) return { error: 'Order not found.' } as const
+
+    if (order.paymentStatus !== 'Paid' || order.payoutStatus !== 'Released') {
+      return { error: 'This payout is not ready to be paid.' } as const
+    }
+
+    if (order.payoutTransferStatus === 'Sending') {
+      return { error: 'A transfer for this order is already in progress.' } as const
+    }
+
+    if (order.refundInFlight === true) {
+      return { error: 'A refund is being processed for this order. Try again shortly.' } as const
+    }
+
+    const net = Number(order.sellerNetAmount) || 0
+    const amountKobo = Math.round(net * 100)
+
+    if (amountKobo < 100) return { error: 'There is nothing to pay on this order.' } as const
+
+    if (net > limitNaira) {
+      return {
+        error: `This payout is above the automatic limit of ₦${limitNaira.toLocaleString()}. Pay it by hand.`,
+      } as const
+    }
+
+    const attempts = (Number(order.payoutAttempts) || 0) + 1
+    // Lowercase letters, digits and dashes only, as Paystack requires.
+    const reference = `rex-po-${createHash('sha1').update(sellerOrderId).digest('hex').slice(0, 24)}-${attempts}`
+
+    tx.update(ref, {
+      payoutTransferStatus: 'Sending',
+      payoutTransferReference: reference,
+      payoutAttempts: attempts,
+      payoutError: FieldValue.delete(),
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+
+    return { sellerId: String(order.sellerId || ''), amountKobo, reference } as const
+  })
+
+  if ('error' in claim) return { result: 'skipped', message: claim.error }
+
+  const fail = async (message: string): Promise<PayoutResult> => {
+    await ref.update({
+      payoutTransferStatus: 'Failed',
+      payoutError: message.slice(0, 300),
+      updatedAt: FieldValue.serverTimestamp(),
+    })
+
+    return { result: 'failed', message }
+  }
+
+  try {
+    // 2. The seller's verified bank account.
+    const verificationRef = db.collection('sellerVerifications').doc(claim.sellerId)
+    const bank = (await verificationRef.get()).data()
+
+    if (
+      !bank ||
+      bank.status !== 'Verified' ||
+      !/^[0-9]{10}$/.test(String(bank.accountNumber || '')) ||
+      !bank.bankCode
+    ) {
+      return await fail('The seller has no verified bank account. Pay by hand, or ask them to verify.')
+    }
+
+    // 3. A Paystack transfer recipient for that account (created once, reused).
+    const fingerprint = `${bank.bankCode}:${bank.accountNumber}`
+    let recipient =
+      bank.paystackFingerprint === fingerprint ? String(bank.paystackRecipientCode || '') : ''
+
+    if (!recipient) {
+      const created = await paystackRequest('/transferrecipient', 'POST', {
+        type: 'nuban',
+        name: String(bank.accountName || bank.legalName || 'Seller').slice(0, 100),
+        account_number: String(bank.accountNumber),
+        bank_code: String(bank.bankCode),
+        currency: 'NGN',
+      })
+
+      if (!created.ok || !created.data.data?.recipient_code) {
+        return await fail(
+          `Paystack could not add the seller's bank account: ${created.data.message || created.status}`,
+        )
+      }
+
+      recipient = String(created.data.data.recipient_code)
+      await verificationRef.update({
+        paystackRecipientCode: recipient,
+        paystackFingerprint: fingerprint,
+      })
+    }
+
+    // 4. Send the money.
+    const sent = await paystackRequest('/transfer', 'POST', {
+      source: 'balance',
+      amount: claim.amountKobo,
+      recipient,
+      reason: `Rex Marketplace order ${sellerOrderId.slice(0, 8)}`,
+      reference: claim.reference,
+      currency: 'NGN',
+    })
+
+    if (!sent.ok) {
+      // A server error is not proof the transfer failed. Leave it "Sending" so
+      // the checker asks Paystack before anything is retried.
+      if (sent.status >= 500) {
+        return { result: 'sending', message: 'Paystack did not confirm yet. It will be checked automatically.' }
+      }
+
+      const reason = String(sent.data.message || `HTTP ${sent.status}`)
+
+      if (/balance/i.test(reason)) {
+        await sendMail(
+          process.env.BDS_ADMIN_EMAIL || 'rexgroups.uk@gmail.com',
+          'Seller payout could not be sent: low Paystack balance',
+          `A seller payout could not be sent because the Paystack balance is too low.\n\nTop up the balance, then press "Pay via Paystack" on the order in the marketplace admin panel.`,
+        )
+      }
+
+      return await fail(`Paystack refused the transfer: ${reason}`)
+    }
+
+    const status = String(sent.data.data?.status || '')
+    const code = String(sent.data.data?.transfer_code || '')
+
+    if (status === 'success') {
+      await ref.update({
+        payoutStatus: 'Paid Out',
+        payoutPaidAt: FieldValue.serverTimestamp(),
+        payoutReference: code || claim.reference,
+        payoutMethod: 'Paystack transfer',
+        payoutTransferStatus: 'Success',
+        payoutTransferCode: code,
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+
+      return { result: 'paid', message: 'Paid.' }
+    }
+
+    if (status === 'otp') {
+      return await fail(
+        'Paystack is asking for an OTP. Turn off transfer confirmation in Paystack settings, cancel the pending transfer in the dashboard, then try again.',
+      )
+    }
+
+    // Pending: Paystack finishes it and tells us by webhook (or the checker finds it).
+    await ref.update({ payoutTransferCode: code, updatedAt: FieldValue.serverTimestamp() })
+
+    return { result: 'sending', message: 'Transfer started. Waiting for Paystack to finish it.' }
+  } catch (error) {
+    // Unknown outcome (for example a timeout). Never mark failed: a retry could pay twice.
+    console.error('Payout transfer outcome unknown:', error)
+
+    return { result: 'sending', message: 'Could not confirm the transfer. It will be checked automatically.' }
+  }
+}
+
+// Finds transfers left "Sending" (timeouts, crashes) and asks Paystack what happened.
+async function reconcileTransfers(db: FirebaseFirestore.Firestore) {
+  if (!autoPayoutsOn()) return 0
+
+  const sending = await db
+    .collection('sellerOrders')
+    .where('payoutTransferStatus', '==', 'Sending')
+    .limit(50)
+    .get()
+
+  let settled = 0
+
+  for (const item of sending.docs) {
+    const data = item.data()
+    const updated = data.updatedAt instanceof Timestamp ? data.updatedAt.toMillis() : 0
+
+    // Give a transfer that was just started time to finish.
+    if (Date.now() - updated < 10 * 60_000) continue
+
+    const reference = String(data.payoutTransferReference || '')
+    if (!reference) continue
+
+    try {
+      const check = await paystackRequest(`/transfer/verify/${encodeURIComponent(reference)}`, 'GET')
+
+      if (check.status === 404) {
+        // Paystack never received it, so it is safe to try again.
+        await item.ref.update({
+          payoutTransferStatus: 'Failed',
+          payoutError: 'The transfer was never sent. Ready to try again.',
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+        settled++
+        continue
+      }
+
+      if (!check.ok) continue
+
+      const status = String(check.data.data?.status || '')
+
+      if (status === 'success') {
+        await item.ref.update({
+          payoutStatus: 'Paid Out',
+          payoutPaidAt: FieldValue.serverTimestamp(),
+          payoutReference: String(check.data.data?.transfer_code || reference),
+          payoutMethod: 'Paystack transfer',
+          payoutTransferStatus: 'Success',
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+        settled++
+      } else if (status === 'failed' || status === 'reversed') {
+        await item.ref.update({
+          payoutTransferStatus: 'Failed',
+          payoutError: `Paystack transfer ${status}.`,
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+        settled++
+      }
+    } catch (error) {
+      console.error('Could not check a transfer:', error)
+    }
+  }
+
+  return settled
+}
+
+// Pays every released order that is waiting, a few at a time.
+async function runAutoPayouts(db: FirebaseFirestore.Firestore) {
+  if (!autoPayoutsOn()) return { paid: 0, sending: 0, failed: 0 }
+
+  const ready = await db
+    .collection('sellerOrders')
+    .where('payoutStatus', '==', 'Released')
+    .limit(100)
+    .get()
+
+  const totals = { paid: 0, sending: 0, failed: 0 }
+  const startedAt = Date.now()
+  let sent = 0
+
+  for (const item of ready.docs) {
+    const data = item.data()
+
+    if (data.payoutTransferStatus === 'Sending') continue
+    // After 3 failed tries a person has to look at it.
+    if (data.payoutTransferStatus === 'Failed' && (Number(data.payoutAttempts) || 0) >= 3) continue
+    if (sent >= 25 || Date.now() - startedAt > 40_000) break
+
+    const outcome = await payOutSellerOrder(db, item.id)
+
+    if (outcome.result === 'paid') totals.paid++
+    else if (outcome.result === 'sending') totals.sending++
+    else if (outcome.result === 'failed') totals.failed++
+
+    sent++
+  }
+
+  return totals
+}
+
 // Best-effort email via Resend. Never throws, so a mail problem can never
 // affect a payment or an order. Skipped when RESEND_API_KEY / BDS_NOTIFY_FROM are unset.
 async function sendMail(to: string, subject: string, text: string) {
@@ -224,6 +541,9 @@ async function runDailyJob(db: FirebaseFirestore.Firestore) {
   const released = await releaseDuePayouts(db)
   const sellerReminded = await remindSellers(db)
 
+  const settledTransfers = await reconcileTransfers(db)
+  const autoPaid = await runAutoPayouts(db)
+
   const held = await db
     .collection('sellerOrders')
     .where('payoutStatus', '==', 'Held')
@@ -262,7 +582,7 @@ async function runDailyJob(db: FirebaseFirestore.Firestore) {
     await sendMail(
       process.env.BDS_ADMIN_EMAIL || 'rexgroups.uk@gmail.com',
       `${released} seller payout(s) ready to pay`,
-      `${released} order(s) were auto-released today. Open the marketplace admin panel to pay the sellers and mark them as Paid Out.`,
+      `${released} order(s) were auto-released today. ${autoPayoutsOn() ? 'Automatic payouts are on, so they are being sent through Paystack. Check the marketplace admin panel for any that need attention.' : 'Open the marketplace admin panel to pay the sellers and mark them as Paid Out.'}`,
     )
   }
 
@@ -319,7 +639,7 @@ async function runDailyJob(db: FirebaseFirestore.Firestore) {
     }
   }
 
-  return { released, reminded, expired, sellerReminded }
+  return { released, reminded, expired, sellerReminded, settledTransfers, autoPaid }
 }
 
 function validCronRequest(req: VercelRequest) {
@@ -663,6 +983,40 @@ export default async function handler(
     }
   }
 
+  // Called by the server right after a buyer confirms delivery: pay that one order.
+  if (req.method === 'POST' && req.query.job === 'payout') {
+    if (!validCronRequest(req)) {
+      return res.status(401).json({ error: 'Unauthorized.' })
+    }
+
+    const id = typeof req.query.id === 'string' ? req.query.id : ''
+    if (!id) return res.status(400).json({ error: 'Missing order.' })
+
+    try {
+      const { db } = getFirebaseAdmin()
+      return res.status(200).json(await payOutSellerOrder(db, id))
+    } catch (error) {
+      console.error('Payout trigger failed:', error)
+      return res.status(500).json({ error: 'Payout failed.' })
+    }
+  }
+
+  // Public: tells the checkout whether payments are in test mode, live, or closed.
+  // Never reveals any key.
+  if (req.method === 'GET' && req.query.paymentMode === '1') {
+    const secret = process.env.PAYSTACK_SECRET_KEY || ''
+    const mode = secret.startsWith('sk_live_')
+      ? process.env.PAYMENTS_GO_LIVE === 'yes'
+        ? 'live'
+        : 'off'
+      : secret.startsWith('sk_test_')
+        ? 'test'
+        : 'off'
+
+    res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=30, stale-while-revalidate=60')
+    return res.status(200).json({ mode })
+  }
+
   // Public: the homepage reads the visible "Live work" cards here.
   if (req.method === 'GET' && req.query.showcase === '1') {
     try {
@@ -819,6 +1173,122 @@ export default async function handler(
           (item) => item.data().disputeLastRole !== 'admin',
         ).length,
       })
+    }
+
+    // Admin: automatic go-live checks (never returns secret values) + saved ticks.
+    if (req.method === 'GET' && req.query.goLive === '1') {
+      const env = process.env
+      const secret = env.PAYSTACK_SECRET_KEY || ''
+      const keyMode = secret.startsWith('sk_live_')
+        ? 'live'
+        : secret.startsWith('sk_test_')
+          ? 'test'
+          : secret
+            ? 'unknown'
+            : 'missing'
+      const has = (name: string) => Boolean(env[name] && String(env[name]).trim())
+      const baseUrl = String(env.APP_BASE_URL || '')
+
+      const checks = [
+        {
+          id: 'key',
+          label: 'Paystack secret key',
+          status: keyMode === 'live' || keyMode === 'test' ? 'ok' : 'fail',
+          detail:
+            keyMode === 'live'
+              ? 'A live key is set.'
+              : keyMode === 'test'
+                ? 'A test key is set (no real money).'
+                : keyMode === 'unknown'
+                  ? 'The key does not start with sk_test_ or sk_live_. Check it.'
+                  : 'PAYSTACK_SECRET_KEY is not set.',
+        },
+        {
+          id: 'switch',
+          label: 'Go-live switch (PAYMENTS_GO_LIVE)',
+          status:
+            keyMode === 'live'
+              ? env.PAYMENTS_GO_LIVE === 'yes'
+                ? 'ok'
+                : 'warn'
+              : 'ok',
+          detail:
+            keyMode === 'live'
+              ? env.PAYMENTS_GO_LIVE === 'yes'
+                ? 'Real payments are switched on.'
+                : 'Live key found, but payments stay closed until PAYMENTS_GO_LIVE is set to yes.'
+              : 'Only needed with a live key.',
+        },
+        {
+          id: 'baseUrl',
+          label: 'Site address (APP_BASE_URL)',
+          status: baseUrl.startsWith('https://') ? 'ok' : 'fail',
+          detail: baseUrl.startsWith('https://')
+            ? baseUrl.includes('vercel.app')
+              ? 'Set, but it is a vercel.app address. A real domain looks more trustworthy to buyers.'
+              : 'Set.'
+            : 'Set this to your live https:// address so buyers return to the right page after paying.',
+        },
+        {
+          id: 'firebase',
+          label: 'Database access (FIREBASE_SERVICE_ACCOUNT)',
+          status: has('FIREBASE_SERVICE_ACCOUNT') ? 'ok' : 'fail',
+          detail: has('FIREBASE_SERVICE_ACCOUNT') ? 'Set.' : 'Missing.',
+        },
+        {
+          id: 'cloudinary',
+          label: 'Image uploads (Cloudinary)',
+          status:
+            has('CLOUDINARY_CLOUD_NAME') && has('CLOUDINARY_API_KEY') && has('CLOUDINARY_API_SECRET')
+              ? 'ok'
+              : 'fail',
+          detail: 'Needs cloud name, API key and API secret.',
+        },
+        {
+          id: 'email',
+          label: 'Email sending (Resend)',
+          status: has('RESEND_API_KEY') && has('BDS_NOTIFY_FROM') ? 'ok' : 'warn',
+          detail: 'Used for notifications. Orders still work without it.',
+        },
+        {
+          id: 'autopay',
+          label: 'Automatic seller payouts (AUTO_PAYOUTS)',
+          status: env.AUTO_PAYOUTS === 'yes' ? 'warn' : 'ok',
+          detail:
+            env.AUTO_PAYOUTS === 'yes'
+              ? 'On. Needs a Paystack business that can use Transfers, transfer OTP switched off, and enough balance. Single payouts above the limit stay manual.'
+              : 'Off. Payouts are sent by hand and marked paid.',
+        },
+        {
+          id: 'cron',
+          label: 'Daily payout job (CRON_SECRET)',
+          status: has('CRON_SECRET') ? 'ok' : 'fail',
+          detail: has('CRON_SECRET')
+            ? 'Set.'
+            : 'Without it the daily job cannot release due payouts.',
+        },
+      ] as Array<{ id: string; label: string; status: 'ok' | 'warn' | 'fail'; detail: string }>
+
+      const saved = await db.collection('siteContent').doc('goLive').get()
+
+      return res.status(200).json({
+        mode: keyMode,
+        payoutHoldDays: Number(env.PAYOUT_AUTO_RELEASE_DAYS) || null,
+        checks,
+        ticks: (saved.data()?.ticks as Record<string, boolean>) || {},
+      })
+    }
+
+    if (req.method === 'POST' && req.body?.action === 'golive-tick') {
+      const id = typeof req.body.id === 'string' ? req.body.id.slice(0, 60) : ''
+      if (!/^[a-z0-9-]+$/.test(id)) return res.status(400).json({ error: 'Invalid item.' })
+
+      await db
+        .collection('siteContent')
+        .doc('goLive')
+        .set({ ticks: { [id]: req.body.done === true } }, { merge: true })
+
+      return res.status(200).json({ ok: true })
     }
 
     // Admin: manage the homepage "Live work" cards.
@@ -1607,6 +2077,13 @@ export default async function handler(
             }
           }
 
+          if (order.payoutTransferStatus === 'Sending') {
+            return {
+              error: 'The seller payout is being sent right now. Wait a few minutes and try again.',
+              status: 409,
+            }
+          }
+
           if (order.refundInFlight === true) {
             return { error: 'A refund is already being processed for this order', status: 409 }
           }
@@ -1802,6 +2279,9 @@ export default async function handler(
 
           if (order.paymentStatus !== 'Paid') return 'NOT_PAID'
 
+          // While Paystack is sending the money, nothing else may touch this payout.
+          if (operation !== 'release' && order.payoutTransferStatus === 'Sending') return 'BAD_STATE'
+
           const base = { updatedAt: FieldValue.serverTimestamp() }
 
           if (operation === 'release') {
@@ -1822,6 +2302,9 @@ export default async function handler(
               payoutPaidAt: FieldValue.serverTimestamp(),
               payoutReference: reference,
             })
+          } else if (operation === 'pay-now') {
+            // Handled after this transaction (it talks to Paystack).
+            if (current !== 'Released') return 'BAD_STATE'
           } else if (operation === 'hold') {
             if (current !== 'Released' && current !== 'Disputed') {
               return 'BAD_STATE'
@@ -1856,6 +2339,19 @@ export default async function handler(
         if (outcome === 'BAD_OPERATION') return sendError(res, 400, 'Unknown payout action')
         if (outcome === 'BAD_STATE') {
           return sendError(res, 409, 'That payout is not in a state where this action applies. Refresh and try again.')
+        }
+
+        // Releasing (or pressing "Pay via Paystack") sends the money when automatic payouts are on.
+        if (operation === 'release' || operation === 'pay-now') {
+          if (!autoPayoutsOn()) {
+            if (operation === 'pay-now') {
+              return sendError(res, 400, 'Automatic payouts are switched off. Pay this seller by hand and mark it paid.')
+            }
+          } else {
+            const outcome = await payOutSellerOrder(db, sellerOrderId)
+
+            return res.status(200).json({ success: true, payout: outcome })
+          }
         }
 
         return res.status(200).json({ success: true })
