@@ -668,7 +668,7 @@ export default async function handler(
     try {
       const { db } = getFirebaseAdmin()
       const cards = await readShowcase(db, false)
-      res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300')
+      res.setHeader('Cache-Control', 'public, max-age=0, s-maxage=15, stale-while-revalidate=30')
       return res.status(200).json({ cards })
     } catch (error) {
       console.error('Showcase read failed:', error)
