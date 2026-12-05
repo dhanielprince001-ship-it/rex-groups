@@ -7012,3 +7012,40 @@ html[data-theme=dark] .rex-marketplace {
     left: 0;
   }
 }
+
+
+/* Live work cards: uploaded photos and drawn placeholders */
+
+.mock-wrap {
+  display: contents;
+}
+
+.project-visual.has-photo {
+  padding: 0;
+}
+
+.live-photo {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.project-visual.has-photo .project-number {
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+}
+
+.live-placeholder {
+  display: grid;
+  place-items: center;
+  width: 90%;
+  height: 92%;
+  background: #f7f5ef;
+  color: #252723;
+  font: 800 64px Manrope, system-ui, sans-serif;
+  box-shadow: 0 15px 45px #0002;
+}
