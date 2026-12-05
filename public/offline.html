@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#0b0d10" />
+    <title>You're offline | Rex Groups</title>
+    <style>
+      :root { color-scheme: dark light; }
+      * { box-sizing: border-box; }
+      body {
+        margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center;
+        padding: 24px; font-family: "DM Sans", system-ui, -apple-system, Segoe UI, sans-serif;
+        background: #0b0d10; color: #f3f4f2; text-align: center;
+      }
+      main { max-width: 420px; }
+      .logo {
+        width: 72px; height: 72px; margin: 0 auto 24px; border-radius: 18px; background: #16191e;
+        display: grid; place-items: center; font: 800 38px Arial, sans-serif; position: relative;
+      }
+      .logo::after { content: ""; position: absolute; right: 16px; bottom: 17px; width: 9px; height: 9px; border-radius: 50%; background: #d6ff65; }
+      h1 { margin: 0 0 10px; font-size: 28px; }
+      p { margin: 0 0 24px; line-height: 1.6; color: #aab0a6; }
+      button {
+        padding: 13px 26px; border: 0; border-radius: 999px; background: #d6ff65; color: #11150a;
+        font: 700 15px inherit; font-family: inherit; cursor: pointer;
+      }
+      @media (prefers-color-scheme: light) {
+        body { background: #f5f6f3; color: #14170f; }
+        .logo { background: #e8eae4; }
+        p { color: #5b6056; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="logo" aria-hidden="true">R</div>
+      <h1>You're offline</h1>
+      <p>We couldn't reach the internet. Pages you've already visited are still available. Check your connection and try again.</p>
+      <button type="button" onclick="location.reload()">Try again</button>
+    </main>
+  </body>
+</html>
