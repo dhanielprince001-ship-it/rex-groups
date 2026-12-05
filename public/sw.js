@@ -8,7 +8,7 @@
  *   so logins, carts, orders and Paystack always go straight to the network.
  * Bump VERSION to force every device to refresh its saved files. */
 
-const VERSION = 'v1'
+const VERSION = 'v2'
 const SHELL = `rex-shell-${VERSION}`
 const ASSETS = `rex-assets-${VERSION}`
 const PAGES = `rex-pages-${VERSION}`
@@ -21,10 +21,26 @@ const MAX_PAGES = 25
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches
-      .open(SHELL)
-      .then((cache) => cache.addAll(PRECACHE))
-      .then(() => self.skipWaiting()),
+    (async () => {
+      const shell = await caches.open(SHELL)
+
+      // One missing file must never stop the worker from installing.
+      await Promise.allSettled(PRECACHE.map((url) => shell.add(new Request(url, { cache: 'reload' }))))
+
+      // Also save the scripts and styles the home page needs, so the saved
+      // page opens properly offline on the very first try.
+      try {
+        const page = await shell.match('/')
+        const html = page ? await page.text() : ''
+        const files = Array.from(new Set(html.match(/\/assets\/[^"'\s>]+\.(?:js|css)/g) || []))
+        const assets = await caches.open(ASSETS)
+        await Promise.allSettled(files.map((url) => assets.add(url)))
+      } catch {
+        // Not fatal: files are also saved as they are used.
+      }
+
+      await self.skipWaiting()
+    })(),
   )
 })
 
@@ -62,13 +78,11 @@ async function networkFirstPage(request) {
 
     return response
   } catch {
-    const saved = await cache.match(request)
+    // Offline: the saved copy of this page (ignoring ?source=pwa and similar)...
+    const saved = await cache.match(request, { ignoreSearch: true })
     if (saved) return saved
 
-    // Single-page app: any saved page shell can open any route.
-    const shell = await caches.match('/', { cacheName: SHELL })
-    if (shell) return shell
-
+    // ...otherwise the friendly offline page.
     return (await caches.match('/offline.html')) || Response.error()
   }
 }
@@ -142,4 +156,19 @@ self.addEventListener('fetch', (event) => {
 // Lets the page ask a waiting update to take over.
 self.addEventListener('message', (event) => {
   if (event.data === 'SKIP_WAITING') self.skipWaiting()
+
+  // The page lists the built files it has already loaded; save them for offline use.
+  if (event.data && event.data.type === 'CACHE_URLS' && Array.isArray(event.data.urls)) {
+    event.waitUntil(
+      caches.open(ASSETS).then((cache) =>
+        Promise.allSettled(
+          event.data.urls
+            .filter((url) => typeof url === 'string' && new URL(url, self.location.origin).origin === self.location.origin)
+            .filter((url) => new URL(url, self.location.origin).pathname.startsWith('/assets/'))
+            .slice(0, 80)
+            .map((url) => cache.add(url)),
+        ),
+      ),
+    )
+  }
 })
