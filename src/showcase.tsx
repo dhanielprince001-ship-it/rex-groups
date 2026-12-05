@@ -45,22 +45,54 @@ export const DEFAULT_CARDS: ShowcaseCard[] = [
   },
 ]
 
+const STORE_KEY = 'rex-showcase-v1'
 let cached: ShowcaseCard[] | null = null
 
+function readStored(): ShowcaseCard[] | null {
+  try {
+    const raw = localStorage.getItem(STORE_KEY)
+    const list = raw ? JSON.parse(raw) : null
+    return Array.isArray(list) ? (list as ShowcaseCard[]) : null
+  } catch {
+    return null
+  }
+}
+
+// Shows the last list this device saw straight away (also works offline), then
+// replaces it with the live list. The two starter cards are only a last resort
+// when the list has never loaded, so deleted cards never flash back.
 export function useShowcase() {
-  const [cards, setCards] = useState<ShowcaseCard[]>(cached ?? DEFAULT_CARDS)
+  const [cards, setCards] = useState<ShowcaseCard[]>(() => cached ?? readStored() ?? [])
 
   useEffect(() => {
     let cancelled = false
 
-    fetch('/api/admin-marketplace?showcase=1')
+    const fallback = () =>
+      setCards((current) => (current.length > 0 ? current : DEFAULT_CARDS))
+
+    fetch('/api/admin-marketplace?showcase=1', { cache: 'no-cache' })
       .then((response) => (response.ok ? response.json() : null))
       .then((data) => {
-        if (cancelled || !data || !Array.isArray(data.cards)) return
+        if (cancelled) return
+
+        if (!data || !Array.isArray(data.cards)) {
+          fallback()
+          return
+        }
+
         cached = data.cards as ShowcaseCard[]
+
+        try {
+          localStorage.setItem(STORE_KEY, JSON.stringify(cached))
+        } catch {
+          // Storage unavailable: the list still shows, it just is not remembered.
+        }
+
         setCards(cached)
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!cancelled) fallback()
+      })
 
     return () => {
       cancelled = true
