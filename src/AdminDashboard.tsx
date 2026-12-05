@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import AdminRequestsPanel from './bds/AdminRequestsPanel'
 import AdminAlerts from './AdminAlerts'
 import AdminOverview from './AdminOverview'
+import AdminShowcase from './AdminShowcase'
 import { useStaffRole } from './bds/useStaffRole'
 import {
   collection,
@@ -872,6 +873,8 @@ export default function AdminDashboard() {
         <AdminAlerts />
 
         <AdminOverview />
+
+        <AdminShowcase />
 
         <AdminRequestsPanel />
 
