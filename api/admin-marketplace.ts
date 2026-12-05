@@ -518,6 +518,122 @@ async function deleteCloudinaryImages(publicIds: string[]) {
   return { deleted, failed }
 }
 
+
+// ---------- Homepage "Live work" cards (managed by the admin) ----------
+
+type ShowcaseDb = ReturnType<typeof getFirebaseAdmin>['db']
+
+const SHOWCASE_MAX = 12
+
+const SHOWCASE_DEFAULTS = [
+  {
+    id: 'rex-marketplace',
+    title: 'Rex Groups Marketplace',
+    tag: 'LIVE PROJECT',
+    description:
+      'A working multi-seller marketplace with secure payments, seller stores and order tracking.',
+    imageUrl: '',
+    link: '/marketplace',
+    mock: 'marketplace',
+    order: 1,
+    visible: true,
+  },
+  {
+    id: 'rex-admin-dashboard',
+    title: 'Admin Dashboard',
+    tag: 'BUILT FOR THE MARKETPLACE',
+    description:
+      'A control centre for sales, orders, sellers and customer support, used to run the marketplace.',
+    imageUrl: '',
+    link: '#contact',
+    mock: 'dashboard',
+    order: 2,
+    visible: true,
+  },
+]
+
+async function readShowcase(db: ShowcaseDb, includeHidden: boolean) {
+  const metaRef = db.collection('siteContent').doc('showcase')
+  const meta = await metaRef.get()
+
+  // First time only: create the two starter cards so they can be edited or deleted.
+  if (!meta.exists) {
+    const batch = db.batch()
+
+    for (const card of SHOWCASE_DEFAULTS) {
+      const { id, ...fields } = card
+      batch.set(db.collection('showcase').doc(id), {
+        ...fields,
+        createdAt: FieldValue.serverTimestamp(),
+        updatedAt: FieldValue.serverTimestamp(),
+      })
+    }
+
+    batch.set(metaRef, { seeded: true, seededAt: FieldValue.serverTimestamp() })
+    await batch.commit()
+  }
+
+  const snapshot = await db.collection('showcase').orderBy('order').limit(SHOWCASE_MAX + 5).get()
+
+  return snapshot.docs
+    .map((item) => {
+      const x = item.data()
+      return {
+        id: item.id,
+        title: String(x.title || ''),
+        tag: String(x.tag || ''),
+        description: String(x.description || ''),
+        imageUrl: String(x.imageUrl || ''),
+        link: String(x.link || ''),
+        mock: String(x.mock || 'none'),
+        order: Number(x.order) || 0,
+        visible: x.visible !== false,
+      }
+    })
+    .filter((card) => includeHidden || card.visible)
+}
+
+function cleanShowcase(body: Record<string, unknown>) {
+  const text = (value: unknown, max: number) =>
+    typeof value === 'string' ? value.trim().slice(0, max) : ''
+
+  const title = text(body.title, 80)
+  if (!title) return { error: 'Add a title for the card.' } as const
+
+  const imageUrl = text(body.imageUrl, 500)
+  if (imageUrl && !imageUrl.startsWith('https://res.cloudinary.com/')) {
+    return { error: 'Upload the image with the Upload button.' } as const
+  }
+
+  const link = text(body.link, 300)
+  const okLink =
+    !link ||
+    (link.startsWith('/') && !link.startsWith('//')) ||
+    link.startsWith('#') ||
+    link.startsWith('https://')
+  if (!okLink) {
+    return {
+      error: 'Link must start with / (a page on this site), # (a section) or https://.',
+    } as const
+  }
+
+  const mock = ['marketplace', 'dashboard'].includes(String(body.mock))
+    ? String(body.mock)
+    : 'none'
+
+  return {
+    value: {
+      title,
+      tag: text(body.tag, 40),
+      description: text(body.description, 240),
+      imageUrl,
+      link,
+      mock,
+      visible: body.visible !== false,
+    },
+  } as const
+}
+
 function sendError(
   res: VercelResponse,
   status: number,
@@ -544,6 +660,19 @@ export default async function handler(
     } catch (error) {
       console.error('Daily job failed:', error)
       return res.status(500).json({ error: 'Daily job failed.' })
+    }
+  }
+
+  // Public: the homepage reads the visible "Live work" cards here.
+  if (req.method === 'GET' && req.query.showcase === '1') {
+    try {
+      const { db } = getFirebaseAdmin()
+      const cards = await readShowcase(db, false)
+      res.setHeader('Cache-Control', 'public, s-maxage=60, stale-while-revalidate=300')
+      return res.status(200).json({ cards })
+    } catch (error) {
+      console.error('Showcase read failed:', error)
+      return res.status(500).json({ error: 'Could not load the cards.' })
     }
   }
 
@@ -690,6 +819,79 @@ export default async function handler(
           (item) => item.data().disputeLastRole !== 'admin',
         ).length,
       })
+    }
+
+    // Admin: manage the homepage "Live work" cards.
+    if (req.method === 'GET' && req.query.showcase === 'all') {
+      return res.status(200).json({ cards: await readShowcase(db, true) })
+    }
+
+    if (
+      req.method === 'POST' &&
+      typeof req.body?.action === 'string' &&
+      req.body.action.startsWith('showcase-')
+    ) {
+      const body = (req.body ?? {}) as Record<string, unknown>
+      const action = String(body.action)
+      const id = typeof body.id === 'string' ? body.id.trim().slice(0, 100) : ''
+
+      // Make sure the starter cards exist before changing anything.
+      await readShowcase(db, true)
+
+      if (action === 'showcase-save') {
+        const cleaned = cleanShowcase(body)
+        if ('error' in cleaned) return res.status(400).json({ error: cleaned.error })
+
+        if (id) {
+          const ref = db.collection('showcase').doc(id)
+          if (!(await ref.get()).exists) {
+            return res.status(404).json({ error: 'That card no longer exists.' })
+          }
+          await ref.update({ ...cleaned.value, updatedAt: FieldValue.serverTimestamp() })
+        } else {
+          const existing = await db.collection('showcase').orderBy('order', 'desc').limit(SHOWCASE_MAX + 1).get()
+          if (existing.size >= SHOWCASE_MAX) {
+            return res.status(400).json({ error: `You can have up to ${SHOWCASE_MAX} cards. Delete one first.` })
+          }
+          const last = existing.docs[0]?.data().order
+          await db.collection('showcase').add({
+            ...cleaned.value,
+            order: (Number(last) || 0) + 1,
+            createdAt: FieldValue.serverTimestamp(),
+            updatedAt: FieldValue.serverTimestamp(),
+          })
+        }
+
+        await audit('showcase-save', id || 'new', cleaned.value.title, '')
+      } else if (action === 'showcase-delete') {
+        if (!id) return res.status(400).json({ error: 'Missing card.' })
+        const ref = db.collection('showcase').doc(id)
+        const current = await ref.get()
+        await ref.delete()
+        await audit('showcase-delete', id, String(current.data()?.title || ''), '')
+      } else if (action === 'showcase-move') {
+        const direction = body.direction === 'up' ? -1 : body.direction === 'down' ? 1 : 0
+        if (!id || !direction) return res.status(400).json({ error: 'Invalid move.' })
+
+        const cards = await readShowcase(db, true)
+        const index = cards.findIndex((card) => card.id === id)
+        const swap = index + direction
+
+        if (index >= 0 && swap >= 0 && swap < cards.length) {
+          const batch = db.batch()
+          // Re-number everything so order is always clean.
+          const reordered = [...cards]
+          ;[reordered[index], reordered[swap]] = [reordered[swap], reordered[index]]
+          reordered.forEach((card, position) => {
+            batch.update(db.collection('showcase').doc(card.id), { order: position + 1 })
+          })
+          await batch.commit()
+        }
+      } else {
+        return res.status(400).json({ error: 'Unknown action.' })
+      }
+
+      return res.status(200).json({ cards: await readShowcase(db, true) })
     }
 
     // GET ?overview=1: headline figures for the admin Overview (admin only).
