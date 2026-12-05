@@ -9,6 +9,8 @@ import { getAuth } from 'firebase-admin/auth'
 import { getFirestore } from 'firebase-admin/firestore'
 import type { VercelRequest, VercelResponse } from '@vercel/node'
 
+const ADMIN_UID = '5Rt0Jsf9wdQ8eB8BoWINKTdQPve2'
+
 function getFirebaseAdmin() {
   if (getApps().length) {
     return getApps()[0]
@@ -57,10 +59,32 @@ export default async function handler(
     // Existing product requests default to product uploads.
     const purpose = req.body?.purpose || 'product'
 
-    if (purpose !== 'product' && purpose !== 'store' && purpose !== 'bds') {
+    if (
+      purpose !== 'product' &&
+      purpose !== 'store' &&
+      purpose !== 'bds' &&
+      purpose !== 'showcase'
+    ) {
       return res.status(400).json({
         error: 'Invalid upload purpose'
       })
+    }
+
+    // Homepage "Live work" images: administrators only.
+    if (purpose === 'showcase') {
+      let isAdmin = uid === ADMIN_UID
+
+      if (!isAdmin) {
+        const staff = await getFirestore(app).collection('staff').doc(uid).get()
+        const member = staff.data()
+        isAdmin = staff.exists && !!member && member.active !== false && member.role === 'admin'
+      }
+
+      if (!isAdmin) {
+        return res.status(403).json({
+          error: 'Administrator access required'
+        })
+      }
     }
 
     const storeSnapshot = await getFirestore(app)
@@ -120,7 +144,9 @@ export default async function handler(
 
     // 'bds' = attachments on Digital Solutions requests (any signed-in client).
     const folder =
-      purpose === 'store'
+      purpose === 'showcase'
+        ? 'rexgroups/showcase'
+        : purpose === 'store'
         ? `rexgroups/stores/${uid}`
         : purpose === 'bds'
           ? `rexgroups/bds/${uid}`
