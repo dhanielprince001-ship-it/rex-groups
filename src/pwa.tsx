@@ -31,9 +31,22 @@ export function registerServiceWorker() {
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
 
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch((error) => {
-      console.warn('Offline support could not start:', error)
-    })
+    navigator.serviceWorker
+      .register('/sw.js')
+      .then(() => navigator.serviceWorker.ready)
+      .then((registration) => {
+        // Tell the worker which built files this page already loaded, so the
+        // page works offline straight away (the first visit is not controlled).
+        const urls = performance
+          .getEntriesByType('resource')
+          .map((entry) => entry.name)
+          .filter((name) => name.includes('/assets/'))
+
+        registration.active?.postMessage({ type: 'CACHE_URLS', urls })
+      })
+      .catch((error) => {
+        console.warn('Offline support could not start:', error)
+      })
   })
 }
 
