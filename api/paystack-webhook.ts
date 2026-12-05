@@ -152,7 +152,72 @@ export default async function handler(
 
     const event = JSON.parse(rawBody.toString('utf8')) as any
     const payment = event.data || {}
+
+    // Paystack marks every event 'test' or 'live'. Ignore events from the other
+    // mode so test activity can never change real orders (or the reverse).
+    const keyMode = String(legacySecret || '').startsWith('sk_live_')
+      ? 'live'
+      : String(legacySecret || '').startsWith('sk_test_')
+        ? 'test'
+        : ''
+
+    if (keyMode && typeof payment.domain === 'string' && payment.domain !== keyMode) {
+      return res.status(200).send('Ignored: event is from a different mode.')
+    }
     const db = getFirestore(appInstance())
+
+    // SELLER PAYOUT TRANSFERS (automatic payouts)
+    if (
+      event.event === 'transfer.success' ||
+      event.event === 'transfer.failed' ||
+      event.event === 'transfer.reversed'
+    ) {
+      const reference = String(payment.reference || '')
+
+      if (!reference.startsWith('rex-po-')) {
+        return res.status(200).send('Not a marketplace payout.')
+      }
+
+      const match = await db
+        .collection('sellerOrders')
+        .where('payoutTransferReference', '==', reference)
+        .limit(1)
+        .get()
+
+      if (match.empty) return res.status(200).send('Payout order not found.')
+
+      const doc = match.docs[0]
+
+      // Ignore late events for an order that is already settled.
+      if (doc.data().payoutStatus === 'Paid Out' && event.event !== 'transfer.reversed') {
+        return res.status(200).send('Already recorded.')
+      }
+
+      if (event.event === 'transfer.success') {
+        await doc.ref.update({
+          payoutStatus: 'Paid Out',
+          payoutPaidAt: FieldValue.serverTimestamp(),
+          payoutReference: String(payment.transfer_code || reference),
+          payoutMethod: 'Paystack transfer',
+          payoutTransferStatus: 'Success',
+          payoutError: FieldValue.delete(),
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+      } else {
+        // Failed, or paid then sent back: it needs a person to look at it.
+        await doc.ref.update({
+          payoutStatus: 'Released',
+          payoutTransferStatus: 'Failed',
+          payoutError:
+            event.event === 'transfer.reversed'
+              ? 'Paystack reversed this transfer (the money came back).'
+              : `Paystack transfer failed${payment.reason ? `: ${String(payment.reason).slice(0, 120)}` : '.'}`,
+          updatedAt: FieldValue.serverTimestamp(),
+        })
+      }
+
+      return res.status(200).send('Payout recorded.')
+    }
 
     // RECORD PAYMENT DISPUTES
     if (
