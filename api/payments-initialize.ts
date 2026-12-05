@@ -37,6 +37,26 @@ export default async function handler(
     })
   }
 
+  // Test keys start with sk_test_, live keys with sk_live_. Real payments also
+  // need PAYMENTS_GO_LIVE=yes, so a live key can never be switched on by accident.
+  const mode = secret.startsWith('sk_live_')
+    ? 'live'
+    : secret.startsWith('sk_test_')
+      ? 'test'
+      : 'unknown'
+
+  if (mode === 'unknown') {
+    return res.status(503).json({
+      error: 'Online payments are not set up correctly yet. Please try again later.',
+    })
+  }
+
+  if (mode === 'live' && process.env.PAYMENTS_GO_LIVE !== 'yes') {
+    return res.status(503).json({
+      error: 'Online payments are not open yet. Please try again later.',
+    })
+  }
+
   try {
     const authorization = req.headers.authorization
 
@@ -208,6 +228,7 @@ export default async function handler(
         orderId,
         customerId: decoded.uid,
         provider: 'Paystack',
+        mode,
         amount: amountKobo / 100,
         amountKobo,
         currency: 'NGN',
