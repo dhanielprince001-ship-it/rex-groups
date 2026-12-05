@@ -2,42 +2,74 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#0b0d10" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#051b30" />
     <title>You're offline | Rex Groups</title>
     <style>
-      :root { color-scheme: dark light; }
       * { box-sizing: border-box; }
+      html, body { height: 100%; }
       body {
-        margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center;
-        padding: 24px; font-family: "DM Sans", system-ui, -apple-system, Segoe UI, sans-serif;
-        background: #0b0d10; color: #f3f4f2; text-align: center;
+        margin: 0;
+        display: grid;
+        place-items: center;
+        padding: max(24px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+        background: #051b30;
+        color: #ffffff;
+        font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        text-align: center;
+        -webkit-text-size-adjust: 100%;
       }
-      main { max-width: 420px; }
-      .logo {
-        width: 72px; height: 72px; margin: 0 auto 24px; border-radius: 18px; background: #16191e;
-        display: grid; place-items: center; font: 800 38px Arial, sans-serif; position: relative;
+      main { width: 100%; max-width: 440px; }
+      h1 { margin: 0 0 18px; font-size: clamp(34px, 9vw, 44px); line-height: 1.1; font-weight: 800; letter-spacing: -0.5px; }
+      p { margin: 0; font-size: 18px; line-height: 1.7; color: #aebbd0; }
+      .retry {
+        margin: 36px 0 0;
+        padding: 18px 40px;
+        border: 0;
+        border-radius: 14px;
+        background: #f3b844;
+        color: #0b1b2e;
+        font: inherit;
+        font-size: 20px;
+        font-weight: 800;
+        cursor: pointer;
       }
-      .logo::after { content: ""; position: absolute; right: 16px; bottom: 17px; width: 9px; height: 9px; border-radius: 50%; background: #d6ff65; }
-      h1 { margin: 0 0 10px; font-size: 28px; }
-      p { margin: 0 0 24px; line-height: 1.6; color: #aab0a6; }
-      button {
-        padding: 13px 26px; border: 0; border-radius: 999px; background: #d6ff65; color: #11150a;
-        font: 700 15px inherit; font-family: inherit; cursor: pointer;
+      .retry:active { transform: scale(0.98); }
+      .urgent { margin: 56px 0 22px; font-size: 20px; color: #aebbd0; }
+      .actions { display: flex; justify-content: center; gap: 14px; flex-wrap: wrap; }
+      .actions a {
+        display: inline-block;
+        padding: 18px 30px;
+        border: 1.5px solid #34465f;
+        border-radius: 16px;
+        color: #ffffff;
+        font-size: 20px;
+        font-weight: 700;
+        text-decoration: none;
       }
-      @media (prefers-color-scheme: light) {
-        body { background: #f5f6f3; color: #14170f; }
-        .logo { background: #e8eae4; }
-        p { color: #5b6056; }
-      }
+      .actions a:active { background: #0b2a47; }
+      .retry:focus-visible, .actions a:focus-visible { outline: 3px solid #f3b844; outline-offset: 3px; }
     </style>
   </head>
   <body>
     <main>
-      <div class="logo" aria-hidden="true">R</div>
-      <h1>You're offline</h1>
-      <p>We couldn't reach the internet. Pages you've already visited are still available. Check your connection and try again.</p>
-      <button type="button" onclick="location.reload()">Try again</button>
+      <h1>You’re offline</h1>
+      <p>Rex Groups needs an internet connection to load. Please check your connection and try again.</p>
+
+      <button class="retry" type="button" onclick="location.reload()">Try again</button>
+
+      <p class="urgent">Need us urgently?</p>
+
+      <div class="actions">
+        <!-- Keep these numbers in step with WHATSAPP in src/siteConfig.ts -->
+        <a href="tel:+2348033564331">Call us</a>
+        <a href="https://wa.me/2348033564331" rel="noopener">WhatsApp</a>
+      </div>
     </main>
+
+    <script>
+      // As soon as the connection is back, load the real site again.
+      window.addEventListener('online', function () { location.reload(); });
+    </script>
   </body>
 </html>
