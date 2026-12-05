@@ -10,6 +10,7 @@ import ThemeToggle from './ThemeToggle'
 
 import { AuthButton } from './AuthPanel'
 import { useStaffRole } from './bds/useStaffRole'
+import { InstallAppButton } from './pwa'
 import { EMAIL, NAV_LINKS, SOCIALS } from './siteConfig'
 
 const MOBILE_QUERY = '(max-width: 900px)'
@@ -249,6 +250,8 @@ export default function SiteLayout() {
           <span>Made with purpose in Nigeria.</span>
 
           <div>
+            <InstallAppButton />
+
             <a href={`mailto:${EMAIL}`} aria-label="Email">
               <Mail size={16} aria-hidden="true" />
             </a>
