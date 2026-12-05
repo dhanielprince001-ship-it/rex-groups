@@ -1,3 +1,4 @@
+import PaymentModeNotice from './PaymentModeNotice'
 import {
   useEffect,
   useMemo,
@@ -468,6 +469,8 @@ export default function MarketplaceCheckout() {
         <Link to="/marketplace/cart">Back to cart</Link>
         <ThemeToggle />
       </header>
+
+      <PaymentModeNotice />
 
       <section className="rex-checkout-content">
         <Link className="rex-cart-back" to="/marketplace/cart">
