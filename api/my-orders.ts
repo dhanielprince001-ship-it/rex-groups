@@ -492,6 +492,29 @@ export default async function handler(
         }
       }
 
+      // Automatic payouts: send the seller's money right after the buyer confirms.
+      // Best effort. If it fails, the daily job picks the order up later.
+      if (action === 'confirm' && process.env.AUTO_PAYOUTS === 'yes' && process.env.CRON_SECRET) {
+        try {
+          const base =
+            process.env.APP_BASE_URL ||
+            (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '')
+
+          if (base) {
+            await fetch(
+              `${base}/api/admin-marketplace?job=payout&id=${encodeURIComponent(orderRef.id)}`,
+              {
+                method: 'POST',
+                headers: { Authorization: `Bearer ${process.env.CRON_SECRET}` },
+                signal: AbortSignal.timeout(8000),
+              },
+            )
+          }
+        } catch (error) {
+          console.error('Automatic payout trigger failed:', error)
+        }
+      }
+
       return res.status(200).json({ success: true })
     }
 
