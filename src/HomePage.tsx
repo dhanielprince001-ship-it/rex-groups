@@ -18,6 +18,8 @@ import { addDoc, collection, serverTimestamp } from 'firebase/firestore'
 import { db } from './firebase'
 import { AuthSection, useAuth } from './AuthPanel'
 import { useStaffRole } from './bds/useStaffRole'
+import { DashboardMock, MarketplaceMock } from './ShowcaseMocks'
+import { optimizeImage, ShowcaseLink, useShowcase } from './showcase'
 import Reviews from './Reviews'
 import {
   EMAIL,
@@ -186,6 +188,7 @@ function getEnquirySource() {
 export default function HomePage() {
   const { user } = useAuth()
   const { role: staffRole } = useStaffRole()
+  const showcase = useShowcase()
   const { hash } = useLocation()
   // The admin area is only part of the page for staff, or when someone
   // opens it directly with /#admin (so admins can still sign in to reach it).
@@ -624,6 +627,7 @@ export default function HomePage() {
             ))}
           </div>
 
+          {showcase.length > 0 && (
           <div className="live-block">
             <div className="section-kicker">LIVE WORK BY REX GROUPS</div>
             <p className="live-intro">
@@ -631,135 +635,52 @@ export default function HomePage() {
             </p>
 
             <div className="live-grid">
-              <article className="project-card">
-                <div className="project-visual live" aria-hidden="true">
-                  <div className="visual-window">
-                    <div className="window-bar">
-                      <i />
-                      <i />
-                      <i />
-                      <em>rex-groups.vercel.app</em>
-                    </div>
-
-                    <div className="mini-site">
-                      <div className="mini-nav">
-                        <strong>REX MARKETPLACE</strong>
-                        <span>
-                          <i>Search</i>
-                          <i>Cart</i>
-                        </span>
-                      </div>
-
-                      <div className="mk-chips">
-                        <b>All</b>
-                        <i>Fashion</i>
-                        <i>Tech</i>
-                        <i>Home</i>
-                      </div>
-
-                      <div className="mk-products">
-                        {[0, 1, 2, 3].map((n) => (
-                          <div key={n}>
-                            <i className="mini-tile" />
-                            <u />
-                            <u />
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <span className="project-number">LIVE</span>
-                </div>
-
-                <div className="project-info">
-                  <div>
-                    <span>LIVE PROJECT</span>
-                    <h3>Rex Groups Marketplace</h3>
-                    <p>
-                      A working multi-seller marketplace with secure
-                      payments, seller stores and order tracking.
-                    </p>
-                  </div>
-
-                  <Link
-                    to="/marketplace"
-                    aria-label="Visit the live Rex Groups Marketplace"
+              {showcase.map((card) => (
+                <article className="project-card" key={card.id}>
+                  <div
+                    className={`project-visual ${
+                      card.mock === 'dashboard' ? 'dash' : 'live'
+                    } ${card.imageUrl ? 'has-photo' : ''}`}
                   >
-                    <ArrowUpRight size={20} aria-hidden="true" />
-                  </Link>
-                </div>
-              </article>
-
-              <article className="project-card">
-                <div className="project-visual dash" aria-hidden="true">
-                  <div className="visual-window">
-                    <div className="window-bar">
-                      <i />
-                      <i />
-                      <i />
-                      <em>admin overview</em>
-                    </div>
-
-                    <div className="mini-site">
-                      <div className="mini-nav">
-                        <strong>OVERVIEW</strong>
-                        <span>
-                          <i>Orders</i>
-                          <i>Sellers</i>
-                        </span>
+                    {card.imageUrl ? (
+                      <img
+                        className="live-photo"
+                        src={optimizeImage(card.imageUrl)}
+                        alt={card.title}
+                        loading="lazy"
+                        decoding="async"
+                      />
+                    ) : card.mock === 'marketplace' ? (
+                      <div className="mock-wrap" aria-hidden="true">
+                        <MarketplaceMock />
                       </div>
-
-                      <div className="db-kpis">
-                        {['Sales', 'Customers', 'Orders'].map((label) => (
-                          <div key={label}>
-                            <small>{label}</small>
-                            <u />
-                          </div>
-                        ))}
+                    ) : card.mock === 'dashboard' ? (
+                      <div className="mock-wrap" aria-hidden="true">
+                        <DashboardMock />
                       </div>
-
-                      <div className="db-body">
-                        <div className="db-bars">
-                          {[40, 62, 48, 80, 58, 92, 70].map((h, i) => (
-                            <span key={i} style={{ height: `${h}%` }} />
-                          ))}
-                        </div>
-
-                        <div className="db-places">
-                          {[90, 64, 38].map((w) => (
-                            <div key={w}>
-                              <span style={{ width: `${w}%` }} />
-                            </div>
-                          ))}
-                        </div>
+                    ) : (
+                      <div className="live-placeholder" aria-hidden="true">
+                        {card.title.charAt(0).toUpperCase()}
                       </div>
-                    </div>
+                    )}
+
+                    <span className="project-number">LIVE</span>
                   </div>
 
-                  <span className="project-number">LIVE</span>
-                </div>
+                  <div className="project-info">
+                    <div>
+                      {card.tag && <span>{card.tag}</span>}
+                      <h3>{card.title}</h3>
+                      {card.description && <p>{card.description}</p>}
+                    </div>
 
-                <div className="project-info">
-                  <div>
-                    <span>BUILT FOR THE MARKETPLACE</span>
-                    <h3>Admin Dashboard</h3>
-                    <p>
-                      A control centre for sales, orders, sellers and
-                      customer support, used to run the marketplace.
-                    </p>
+                    <ShowcaseLink link={card.link} title={card.title} />
                   </div>
-
-                  <a
-                    href="#contact"
-                    aria-label="Ask about a dashboard like this"
-                  >
-                    <ArrowUpRight size={20} aria-hidden="true" />
-                  </a>
-                </div>
-              </article>
+                </article>
+              ))}
             </div>
           </div>
+          )}
         </section>
 
         <section className="process-section" id="process">
