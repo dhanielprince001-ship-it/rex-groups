@@ -11,6 +11,8 @@ import { CartProvider } from './CartContext'
 import { ThemeProvider } from './ThemeContext'
 
 
+import { OfflineBanner } from './pwa'
+
 // Pages load on demand, so the home page does not download the whole
 // marketplace and admin code up front.
 const BusinessDigitalSolutionsPage = lazy(() => import('./BusinessDigitalSolutionsPage'))
@@ -169,6 +171,7 @@ export default function App() {
       <CartProvider>
         <WishlistProvider>
         <RouteEffects />
+        <OfflineBanner />
 
         <RouteBoundary>
         <Suspense fallback={<PageLoading />}>
