@@ -25,7 +25,7 @@
       "destination": "https://rex-groups.firebaseapp.com/__/firebase/init.json"
     },
     {
-      "source": "/((?!api/|__/|assets/).*)",
+      "source": "/((?!api/|__/|assets/|icons/|sw\\.js|manifest\\.webmanifest|offline\\.html).*)",
       "destination": "/index.html"
     }
   ],
@@ -33,6 +33,43 @@
     {
       "path": "/api/admin-marketplace?job=daily",
       "schedule": "0 7 * * *"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/sw.js",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "no-cache, no-store, must-revalidate"
+        },
+        {
+          "key": "Service-Worker-Allowed",
+          "value": "/"
+        }
+      ]
+    },
+    {
+      "source": "/manifest.webmanifest",
+      "headers": [
+        {
+          "key": "Content-Type",
+          "value": "application/manifest+json"
+        },
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=3600"
+        }
+      ]
+    },
+    {
+      "source": "/icons/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=604800"
+        }
+      ]
     }
   ]
 }
