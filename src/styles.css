@@ -7049,3 +7049,28 @@ html[data-theme=dark] .rex-marketplace {
   font: 800 64px Manrope, system-ui, sans-serif;
   box-shadow: 0 15px 45px #0002;
 }
+
+
+/* Checkout notice for test mode / payments not open */
+
+.pay-mode {
+  width: min(100% - 40px, 1180px);
+  margin: 14px auto 0;
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.pay-mode-test {
+  background: rgba(217, 119, 6, 0.14);
+  border: 1px solid rgba(217, 119, 6, 0.45);
+  color: #b45309;
+}
+
+.pay-mode-off {
+  background: rgba(194, 65, 12, 0.12);
+  border: 1px solid rgba(194, 65, 12, 0.45);
+  color: #c2410c;
+}
