@@ -4,6 +4,7 @@ import AdminRequestsPanel from './bds/AdminRequestsPanel'
 import AdminAlerts from './AdminAlerts'
 import AdminOverview from './AdminOverview'
 import AdminShowcase from './AdminShowcase'
+import GoLiveChecklist from './GoLiveChecklist'
 import { useStaffRole } from './bds/useStaffRole'
 import {
   collection,
@@ -873,6 +874,8 @@ export default function AdminDashboard() {
         <AdminAlerts />
 
         <AdminOverview />
+
+        <GoLiveChecklist />
 
         <AdminShowcase />
 
