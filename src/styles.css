@@ -6940,3 +6940,75 @@ html[data-theme=dark] .rex-marketplace {
     display: inline-flex;
   }
 }
+
+
+/* OFFLINE SUPPORT */
+
+.offline-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: calc(env(safe-area-inset-top, 0px) + 7px) 14px 7px;
+  background: #1b1b1b;
+  color: #fff;
+  font-size: 12px;
+  text-align: center;
+}
+
+.offline-bar-back {
+  background: #1f7a2e;
+}
+
+.install-app {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.install-app button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+}
+
+.install-app button:hover {
+  color: var(--accentInk);
+  border-color: currentColor;
+}
+
+.install-app p {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  width: 220px;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #1b1b1b;
+  color: #fff;
+  font-size: 11px;
+  line-height: 1.45;
+  letter-spacing: 0;
+}
+
+@media (max-width: 600px) {
+  .install-app p {
+    right: auto;
+    left: 0;
+  }
+}
