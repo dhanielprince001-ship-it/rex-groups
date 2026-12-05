@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowDown, ArrowUp, Eye, EyeOff, ImagePlus, Pencil, Plus, Trash2, X } from 'lucide-react'
 
@@ -184,7 +183,7 @@ export default function AdminShowcase() {
       <div className="sc-head">
         <div>
           <h3>Homepage live work</h3>
-          <p>Add, edit, reorder or delete the cards in the “Live work” section. Changes show on the site within about a minute.</p>
+          <p>Add, edit, reorder or delete the cards in the “Live work” section. Changes show on the site within about 30 seconds.</p>
         </div>
 
         {!draft && (
