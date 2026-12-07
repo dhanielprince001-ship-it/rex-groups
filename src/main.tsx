@@ -5,6 +5,7 @@ import App from './App'
 import { AuthProvider } from './AuthPanel'
 import { registerServiceWorker } from './pwa'
 import './styles.css'
+import './upgrade.css'
 
 registerServiceWorker()
 
