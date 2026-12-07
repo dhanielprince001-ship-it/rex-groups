@@ -8,7 +8,7 @@
  *   so logins, carts, orders and Paystack always go straight to the network.
  * Bump VERSION to force every device to refresh its saved files. */
 
-const VERSION = 'v2'
+const VERSION = 'v3'
 const SHELL = `rex-shell-${VERSION}`
 const ASSETS = `rex-assets-${VERSION}`
 const PAGES = `rex-pages-${VERSION}`
