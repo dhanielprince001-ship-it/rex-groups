@@ -373,6 +373,12 @@ export default function HomePage() {
               </a>
             </div>
 
+            <ul className="hero-chips" aria-label="What we build">
+              <li>E-commerce</li>
+              <li>Business websites</li>
+              <li>Ongoing support</li>
+            </ul>
+
             <div className="hero-footnote">
               <span>01 / 04</span>
               <span>INNOVATION WITH PURPOSE</span>
