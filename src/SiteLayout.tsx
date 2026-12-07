@@ -11,6 +11,7 @@ import ThemeToggle from './ThemeToggle'
 import { AuthButton } from './AuthPanel'
 import { useStaffRole } from './bds/useStaffRole'
 import { InstallAppButton } from './pwa'
+import FloatingWhatsApp from './FloatingWhatsApp'
 import { EMAIL, NAV_LINKS, SOCIALS } from './siteConfig'
 
 const MOBILE_QUERY = '(max-width: 900px)'
@@ -272,6 +273,8 @@ export default function SiteLayout() {
           </div>
         </div>
       </footer>
+
+      <FloatingWhatsApp />
     </div>
   )
 }
