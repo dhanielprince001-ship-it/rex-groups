@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /business-digital-solutions/admin
+Disallow: /business-digital-solutions/dashboard
+Disallow: /marketplace/cart
+Disallow: /marketplace/checkout
+Disallow: /marketplace/orders
+
+Sitemap: https://rex-groups.vercel.app/sitemap.xml
