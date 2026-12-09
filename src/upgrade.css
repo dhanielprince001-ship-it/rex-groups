@@ -248,3 +248,30 @@ body {
     height: 320px;
   }
 }
+
+/* ---------- Navigation bar stays fixed at the top on every screen ---------- */
+.header,
+.app .header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  width: 100%;
+  z-index: 1001;
+}
+
+/* Make room so the page content starts below the fixed bar */
+.app {
+  padding-top: 86px;
+}
+
+@media (max-width: 900px) {
+  .app {
+    padding-top: 72px;
+  }
+}
+
+/* Jump-links (#services, #contact...) stop just below the bar */
+:root {
+  scroll-padding-top: 96px;
+}
