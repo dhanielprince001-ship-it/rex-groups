@@ -283,6 +283,8 @@ export default function Marketplace() {
 
   // SELLER ORDERS STATE
   const [sellerOrders, setSellerOrders] = useState<SellerOrder[]>([])
+  const [showSales, setShowSales] = useState(false)
+  const [ordersShown, setOrdersShown] = useState(10)
   const [loadingOrders, setLoadingOrders] = useState(false)
   const [updatingOrder, setUpdatingOrder] = useState<string | null>(null)
 
@@ -1273,8 +1275,79 @@ export default function Marketplace() {
           </div>
 
           {/* DELIVERY PRICES */}
-          <SellerDelivery zones={readZones(store.deliveryZones)} />
+          <nav className="seller-jump" aria-label="Jump to a section">
+            <button
+              type="button"
+              onClick={() => {
+                setShowSales(true)
+                window.setTimeout(
+                  () =>
+                    document
+                      .getElementById('seller-sales')
+                      ?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+                  50,
+                )
+              }}
+            >
+              Sales
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById('seller-products')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+            >
+              Add product
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById('seller-delivery')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+            >
+              Delivery locations
+            </button>
+          </nav>
 
+          <div id="seller-delivery">
+            <SellerDelivery zones={readZones(store.deliveryZones)} />
+          </div>
+
+          {/* SALES: collapsed by default so the page stays short */}
+          <div className="seller-sales-toggle-wrap" id="seller-sales">
+            <button
+              type="button"
+              className="seller-sales-toggle"
+              aria-expanded={showSales}
+              onClick={() => setShowSales((value) => !value)}
+            >
+              <span>
+                <strong>My Sales &amp; Orders</strong>
+                <small>
+                  {sellerOrders.length}{' '}
+                  {sellerOrders.length === 1 ? 'order' : 'orders'}
+                  {sellerOrders.filter(
+                    (order) => order.status === 'Awaiting Fulfilment',
+                  ).length > 0 &&
+                    ` · ${
+                      sellerOrders.filter(
+                        (order) => order.status === 'Awaiting Fulfilment',
+                      ).length
+                    } to ship`}
+                </small>
+              </span>
+              <span className="seller-sales-chevron" aria-hidden="true">
+                {showSales ? 'Hide ▴' : 'Show ▾'}
+              </span>
+            </button>
+          </div>
+
+          {showSales && (
+          <>
           {sellerOrders.length > 0 && <SellerEarnings orders={sellerOrders} />}
 
           {/* MY ORDERS */}
@@ -1322,7 +1395,7 @@ export default function Marketplace() {
               </div>
             ) : (
               <div className="seller-orders-list">
-                {sellerOrders.map((order) => (
+                {sellerOrders.slice(0, ordersShown).map((order) => (
                   <article className="seller-order-card" key={order.id}>
                     <div className="seller-order-top">
                       <div>
@@ -1599,10 +1672,22 @@ export default function Marketplace() {
                 ))}
               </div>
             )}
+
+            {sellerOrders.length > ordersShown && (
+              <button
+                type="button"
+                className="marketplace-button seller-show-more"
+                onClick={() => setOrdersShown((count) => count + 10)}
+              >
+                Show more orders ({sellerOrders.length - ordersShown} more)
+              </button>
+            )}
           </div>
+          </>
+          )}
 
           {/* PRODUCT MANAGEMENT HEADING */}
-          <div className="seller-products-heading">
+          <div className="seller-products-heading" id="seller-products">
             <div>
               <span className="marketplace-eyebrow">
                 SELLER DASHBOARD
