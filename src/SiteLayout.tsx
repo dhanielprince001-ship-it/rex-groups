@@ -250,6 +250,12 @@ export default function SiteLayout() {
 
           <span>Made with purpose in Nigeria.</span>
 
+          <nav className="footer-legal" aria-label="Legal">
+            <Link to="/privacy">Privacy</Link>
+            <Link to="/terms">Terms</Link>
+            <Link to="/refunds">Refunds</Link>
+          </nav>
+
           <div>
             <InstallAppButton />
 
