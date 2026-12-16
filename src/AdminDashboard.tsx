@@ -180,6 +180,23 @@ function downloadCSV(enquiries: Enquiry[]) {
   URL.revokeObjectURL(url)
 }
 
+type AdminTab =
+  | 'overview'
+  | 'marketplace'
+  | 'projects'
+  | 'enquiries'
+  | 'customers'
+  | 'settings'
+
+const ADMIN_TABS: { id: AdminTab; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'marketplace', label: 'Marketplace' },
+  { id: 'projects', label: 'Projects' },
+  { id: 'enquiries', label: 'Enquiries' },
+  { id: 'customers', label: 'Customers' },
+  { id: 'settings', label: 'Settings' },
+]
+
 export default function AdminDashboard() {
   const { user, ready: authReadyRaw } = useAuth()
   const { role: staffRoleName, loading: roleLoading } = useStaffRole()
@@ -190,6 +207,36 @@ export default function AdminDashboard() {
   const [reviews, setReviews] = useState<Review[]>([])
   const [reviewEmails, setReviewEmails] = useState<Record<string, string>>({})
   const [stores, setStores] = useState<Store[]>([])
+
+  const [adminTab, setAdminTab] = useState<AdminTab>(() => {
+    try {
+      const saved = sessionStorage.getItem('rex-admin-main-tab')
+      return ADMIN_TABS.some((tab) => tab.id === saved)
+        ? (saved as AdminTab)
+        : 'overview'
+    } catch {
+      return 'overview'
+    }
+  })
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('rex-admin-main-tab', adminTab)
+    } catch {
+      // Storage unavailable: the tab simply is not remembered.
+    }
+  }, [adminTab])
+
+  useEffect(() => {
+    // The alert bar asks for a marketplace tab (e.g. payouts): show that area.
+    const open = () => {
+      setAdminTab('marketplace')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+
+    window.addEventListener('rex-admin-tab', open)
+
+    return () => window.removeEventListener('rex-admin-tab', open)
+  }, [])
 
   const [reviewsLoading, setReviewsLoading] = useState(true)
   const [storesLoading, setStoresLoading] = useState(true)
@@ -873,31 +920,31 @@ export default function AdminDashboard() {
 
         <AdminAlerts />
 
+        <nav className="admin-main-tabs" aria-label="Admin sections">
+          {ADMIN_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={adminTab === tab.id ? 'active' : ''}
+              aria-current={adminTab === tab.id ? 'page' : undefined}
+              onClick={() => setAdminTab(tab.id)}
+            >
+              {tab.label}
+              {tab.id === 'enquiries' && pending > 0 && (
+                <span className="admin-tab-badge">{pending}</span>
+              )}
+              {tab.id === 'customers' && pendingReviews > 0 && (
+                <span className="admin-tab-badge">{pendingReviews}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+
+        <div className="admin-pane" hidden={adminTab !== 'overview'}>
+        <h3 className="admin-group-title">Marketplace performance</h3>
         <AdminOverview />
 
-        <GoLiveChecklist />
-
-        <AdminShowcase />
-
-        <AdminRequestsPanel />
-
-        <div className="admin-report-actions">
-          <button
-            type="button"
-            className="admin-button"
-            onClick={() => downloadCSV(filteredEnquiries)}
-            disabled={filteredEnquiries.length === 0}
-          >
-            <Download size={17} />
-            Export enquiries CSV
-          </button>
-
-          <button type="button" className="admin-button" onClick={printReport}>
-            <FileText size={17} />
-            Print business report
-          </button>
-        </div>
-
+        <h3 className="admin-group-title">Enquiries and customers</h3>
         <div className="admin-stats">
           <div className="admin-stat">
             <Inbox size={22} />
@@ -930,6 +977,119 @@ export default function AdminDashboard() {
           </div>
         </div>
 
+        <h3 className="admin-group-title">Trends and recent activity</h3>
+        {/* Analytics */}
+        <div className="admin-analytics-grid">
+          <div className="admin-analytics-card">
+            <div className="admin-analytics-heading">
+              <div>
+                <span className="section-kicker">PERFORMANCE</span>
+                <h3>Enquiry overview</h3>
+                <p>Enquiries received over the last six months.</p>
+              </div>
+              <BarChart3 size={24} />
+            </div>
+
+            <div className="admin-chart">
+              {monthlyData.map((month, index) => (
+                <div className="admin-chart-column" key={`${month.label}-${index}`}>
+                  <strong>{month.count}</strong>
+                  <div className="admin-chart-track">
+                    <div
+                      className="admin-chart-bar"
+                      style={{
+                        height: `${Math.max(
+                          (month.count / maxMonthlyCount) * 100,
+                          month.count > 0 ? 8 : 0,
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <span>{month.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="admin-analytics-card">
+            <div className="admin-analytics-heading">
+              <div>
+                <span className="section-kicker">BUSINESS RESULTS</span>
+                <h3>Completion rate</h3>
+                <p>Percentage of enquiries marked completed.</p>
+              </div>
+              <Activity size={24} />
+            </div>
+
+            <div className="admin-completion">
+              <strong>{completionRate}%</strong>
+              <div className="admin-completion-track">
+                <div
+                  className="admin-completion-bar"
+                  style={{ width: `${completionRate}%` }}
+                />
+              </div>
+              <p>{completed} completed out of {enquiries.length} enquiries.</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Recent activity */}
+        <div className="admin-analytics-card admin-recent-card">
+          <div className="admin-analytics-heading">
+            <div>
+              <span className="section-kicker">LATEST UPDATES</span>
+              <h3>Recent activity</h3>
+              <p>Your five latest customer enquiries.</p>
+            </div>
+            <Activity size={24} />
+          </div>
+
+          {recentEnquiries.length === 0 ? (
+            <div className="admin-recent-empty">No recent activity yet.</div>
+          ) : (
+            <div className="admin-recent-list">
+              {recentEnquiries.map((item) => (
+                <div className="admin-recent-item" key={item.id}>
+                  <div className="admin-recent-icon"><Inbox size={17} /></div>
+                  <div className="admin-recent-info">
+                    <strong>{item.name || 'Unnamed customer'}</strong>
+                    <span>{item.email}</span>
+                    {item.phone && <span>{item.phone}</span>}
+                    <small>
+                      {safeDate(item.createdAt)?.toLocaleString() || 'Date unavailable'}
+                    </small>
+                  </div>
+                  <span className={`admin-status ${(item.status || 'Pending').toLowerCase()}`}>
+                    {item.status || 'Pending'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <h3 className="admin-group-title">Reports</h3>
+        <div className="admin-report-actions">
+          <button
+            type="button"
+            className="admin-button"
+            onClick={() => downloadCSV(filteredEnquiries)}
+            disabled={filteredEnquiries.length === 0}
+          >
+            <Download size={17} />
+            Export enquiries CSV
+          </button>
+
+          <button type="button" className="admin-button" onClick={printReport}>
+            <FileText size={17} />
+            Print business report
+          </button>
+        </div>
+
+        </div>
+
+        <div className="admin-pane" hidden={adminTab !== 'marketplace'}>
         {/* Store applications */}
         <div className="admin-list-heading">
           <div>
@@ -1033,97 +1193,182 @@ export default function AdminDashboard() {
         {/* NEW: Full marketplace administration */}
         <AdminMarketplaceManagement />
 
-        {/* Analytics */}
-        <div className="admin-analytics-grid">
-          <div className="admin-analytics-card">
-            <div className="admin-analytics-heading">
-              <div>
-                <span className="section-kicker">PERFORMANCE</span>
-                <h3>Enquiry overview</h3>
-                <p>Enquiries received over the last six months.</p>
-              </div>
-              <BarChart3 size={24} />
-            </div>
-
-            <div className="admin-chart">
-              {monthlyData.map((month, index) => (
-                <div className="admin-chart-column" key={`${month.label}-${index}`}>
-                  <strong>{month.count}</strong>
-                  <div className="admin-chart-track">
-                    <div
-                      className="admin-chart-bar"
-                      style={{
-                        height: `${Math.max(
-                          (month.count / maxMonthlyCount) * 100,
-                          month.count > 0 ? 8 : 0,
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                  <span>{month.label}</span>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="admin-analytics-card">
-            <div className="admin-analytics-heading">
-              <div>
-                <span className="section-kicker">BUSINESS RESULTS</span>
-                <h3>Completion rate</h3>
-                <p>Percentage of enquiries marked completed.</p>
-              </div>
-              <Activity size={24} />
-            </div>
-
-            <div className="admin-completion">
-              <strong>{completionRate}%</strong>
-              <div className="admin-completion-track">
-                <div
-                  className="admin-completion-bar"
-                  style={{ width: `${completionRate}%` }}
-                />
-              </div>
-              <p>{completed} completed out of {enquiries.length} enquiries.</p>
-            </div>
-          </div>
         </div>
 
-        {/* Recent activity */}
-        <div className="admin-analytics-card admin-recent-card">
-          <div className="admin-analytics-heading">
-            <div>
-              <span className="section-kicker">LATEST UPDATES</span>
-              <h3>Recent activity</h3>
-              <p>Your five latest customer enquiries.</p>
-            </div>
-            <Activity size={24} />
+        <div className="admin-pane" hidden={adminTab !== 'projects'}>
+        <AdminRequestsPanel />
+
+        </div>
+
+        <div className="admin-pane" hidden={adminTab !== 'enquiries'}>
+        {/* Enquiry management */}
+        <div className="admin-list-heading">
+          <div>
+            <span className="section-kicker">INBOX MANAGEMENT</span>
+            <h3>Customer enquiries</h3>
+            <p>Search messages, reply to customers and update progress.</p>
+          </div>
+          <span>{filteredEnquiries.length} of {enquiries.length} records</span>
+        </div>
+
+        <div className="admin-enquiry-tools">
+          <div className="admin-customer-search">
+            <Search size={19} />
+            <input
+              type="search"
+              placeholder="Search name, email, phone, business or message..."
+              value={enquirySearch}
+              onChange={(event) => setEnquirySearch(event.target.value)}
+              aria-label="Search enquiries"
+            />
+            {enquirySearch && (
+              <button
+                type="button"
+                onClick={() => setEnquirySearch('')}
+                aria-label="Clear enquiry search"
+              >
+                <X size={17} />
+              </button>
+            )}
           </div>
 
-          {recentEnquiries.length === 0 ? (
-            <div className="admin-recent-empty">No recent activity yet.</div>
-          ) : (
-            <div className="admin-recent-list">
-              {recentEnquiries.map((item) => (
-                <div className="admin-recent-item" key={item.id}>
-                  <div className="admin-recent-icon"><Inbox size={17} /></div>
-                  <div className="admin-recent-info">
-                    <strong>{item.name || 'Unnamed customer'}</strong>
-                    <span>{item.email}</span>
-                    {item.phone && <span>{item.phone}</span>}
-                    <small>
-                      {safeDate(item.createdAt)?.toLocaleString() || 'Date unavailable'}
-                    </small>
+          <label className="admin-filter">
+            <Filter size={17} />
+            <select
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value as FilterStatus)}
+              aria-label="Filter enquiries by status"
+            >
+              <option value="All">All statuses</option>
+              <option value="Pending">Pending</option>
+              <option value="Contacted">Contacted</option>
+              <option value="Completed">Completed</option>
+            </select>
+          </label>
+        </div>
+
+        {loading ? (
+          <div className="admin-empty">Loading enquiries...</div>
+        ) : filteredEnquiries.length === 0 ? (
+          <div className="admin-empty">
+            <Inbox size={30} />
+            <h3>No enquiries found</h3>
+            <p>Try changing your search or status filter.</p>
+          </div>
+        ) : (
+          <div className="admin-enquiry-list">
+            {filteredEnquiries.map((item) => (
+              <article className="admin-enquiry" key={item.id}>
+                <div className="admin-enquiry-top">
+                  <div>
+                    <h3>{item.name || 'Unnamed customer'}</h3>
+                    <a href={`mailto:${item.email}`}>{item.email}</a>
+
+                    {item.phone ? (
+                      <a href={`tel:${item.phone}`} className="admin-customer-phone">
+                        <Phone size={15} />
+                        {item.phone}
+                      </a>
+                    ) : (
+                      <span>Phone number not provided</span>
+                    )}
+
+                    {item.business && <span>Business: {item.business}</span>}
+                    {item.customerType && <span>Customer type: {item.customerType}</span>}
+                    {item.service && <span>Service: {item.service}</span>}
+                    {item.source && <span>Source: {item.source}</span>}
                   </div>
+
                   <span className={`admin-status ${(item.status || 'Pending').toLowerCase()}`}>
                     {item.status || 'Pending'}
                   </span>
                 </div>
-              ))}
-            </div>
-          )}
+
+                <p className="admin-message">{item.message}</p>
+
+                {replyingTo === item.id ? (
+                  <div className="admin-reply-box">
+                    <div className="admin-reply-heading">
+                      <strong>Reply to {item.name || 'customer'}</strong>
+                      <button
+                        type="button"
+                        className="admin-button"
+                        onClick={() => {
+                          setReplyingTo('')
+                          setReplyMessage('')
+                        }}
+                        disabled={sendingReply}
+                        aria-label="Close reply"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+
+                    <p>To: {item.email}</p>
+
+                    <textarea
+                      value={replyMessage}
+                      onChange={(event) => setReplyMessage(event.target.value)}
+                      placeholder="Write your response to this customer..."
+                      rows={5}
+                      disabled={sendingReply}
+                    />
+
+                    <button
+                      type="button"
+                      className="admin-button"
+                      onClick={() => sendCustomerReply(item)}
+                      disabled={sendingReply || !replyMessage.trim()}
+                    >
+                      <Send size={16} />
+                      {sendingReply ? 'Sending reply...' : 'Send email reply'}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="admin-button"
+                    onClick={() => {
+                      setReplyingTo(item.id)
+                      setReplyMessage('')
+                      setError('')
+                      setSuccess('')
+                    }}
+                    disabled={!item.email}
+                  >
+                    <Mail size={16} />
+                    Reply to customer
+                  </button>
+                )}
+
+                <div className="admin-enquiry-bottom">
+                  <small>
+                    {safeDate(item.createdAt)?.toLocaleString() || 'Date unavailable'}
+                  </small>
+
+                  <label>
+                    Status
+                    <select
+                      value={item.status || 'Pending'}
+                      disabled={updating === item.id}
+                      onChange={(event) =>
+                        changeStatus(item.id, event.target.value as EnquiryStatus)
+                      }
+                    >
+                      <option value="Pending">Pending</option>
+                      <option value="Contacted">Contacted</option>
+                      <option value="Completed">Completed</option>
+                    </select>
+                    {updating === item.id && <small>Saving...</small>}
+                  </label>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
         </div>
 
+        <div className="admin-pane" hidden={adminTab !== 'customers'}>
         {/* Customer directory */}
         <div className="admin-list-heading">
           <div>
@@ -1395,171 +1640,15 @@ export default function AdminDashboard() {
           </div>
         )}
 
-        {/* Enquiry management */}
-        <div className="admin-list-heading">
-          <div>
-            <span className="section-kicker">INBOX MANAGEMENT</span>
-            <h3>Customer enquiries</h3>
-            <p>Search messages, reply to customers and update progress.</p>
-          </div>
-          <span>{filteredEnquiries.length} of {enquiries.length} records</span>
         </div>
 
-        <div className="admin-enquiry-tools">
-          <div className="admin-customer-search">
-            <Search size={19} />
-            <input
-              type="search"
-              placeholder="Search name, email, phone, business or message..."
-              value={enquirySearch}
-              onChange={(event) => setEnquirySearch(event.target.value)}
-              aria-label="Search enquiries"
-            />
-            {enquirySearch && (
-              <button
-                type="button"
-                onClick={() => setEnquirySearch('')}
-                aria-label="Clear enquiry search"
-              >
-                <X size={17} />
-              </button>
-            )}
-          </div>
+        <div className="admin-pane" hidden={adminTab !== 'settings'}>
+        <AdminShowcase />
 
-          <label className="admin-filter">
-            <Filter size={17} />
-            <select
-              value={statusFilter}
-              onChange={(event) => setStatusFilter(event.target.value as FilterStatus)}
-              aria-label="Filter enquiries by status"
-            >
-              <option value="All">All statuses</option>
-              <option value="Pending">Pending</option>
-              <option value="Contacted">Contacted</option>
-              <option value="Completed">Completed</option>
-            </select>
-          </label>
+        <GoLiveChecklist />
+
         </div>
 
-        {loading ? (
-          <div className="admin-empty">Loading enquiries...</div>
-        ) : filteredEnquiries.length === 0 ? (
-          <div className="admin-empty">
-            <Inbox size={30} />
-            <h3>No enquiries found</h3>
-            <p>Try changing your search or status filter.</p>
-          </div>
-        ) : (
-          <div className="admin-enquiry-list">
-            {filteredEnquiries.map((item) => (
-              <article className="admin-enquiry" key={item.id}>
-                <div className="admin-enquiry-top">
-                  <div>
-                    <h3>{item.name || 'Unnamed customer'}</h3>
-                    <a href={`mailto:${item.email}`}>{item.email}</a>
-
-                    {item.phone ? (
-                      <a href={`tel:${item.phone}`} className="admin-customer-phone">
-                        <Phone size={15} />
-                        {item.phone}
-                      </a>
-                    ) : (
-                      <span>Phone number not provided</span>
-                    )}
-
-                    {item.business && <span>Business: {item.business}</span>}
-                    {item.customerType && <span>Customer type: {item.customerType}</span>}
-                    {item.service && <span>Service: {item.service}</span>}
-                    {item.source && <span>Source: {item.source}</span>}
-                  </div>
-
-                  <span className={`admin-status ${(item.status || 'Pending').toLowerCase()}`}>
-                    {item.status || 'Pending'}
-                  </span>
-                </div>
-
-                <p className="admin-message">{item.message}</p>
-
-                {replyingTo === item.id ? (
-                  <div className="admin-reply-box">
-                    <div className="admin-reply-heading">
-                      <strong>Reply to {item.name || 'customer'}</strong>
-                      <button
-                        type="button"
-                        className="admin-button"
-                        onClick={() => {
-                          setReplyingTo('')
-                          setReplyMessage('')
-                        }}
-                        disabled={sendingReply}
-                        aria-label="Close reply"
-                      >
-                        <X size={16} />
-                      </button>
-                    </div>
-
-                    <p>To: {item.email}</p>
-
-                    <textarea
-                      value={replyMessage}
-                      onChange={(event) => setReplyMessage(event.target.value)}
-                      placeholder="Write your response to this customer..."
-                      rows={5}
-                      disabled={sendingReply}
-                    />
-
-                    <button
-                      type="button"
-                      className="admin-button"
-                      onClick={() => sendCustomerReply(item)}
-                      disabled={sendingReply || !replyMessage.trim()}
-                    >
-                      <Send size={16} />
-                      {sendingReply ? 'Sending reply...' : 'Send email reply'}
-                    </button>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="admin-button"
-                    onClick={() => {
-                      setReplyingTo(item.id)
-                      setReplyMessage('')
-                      setError('')
-                      setSuccess('')
-                    }}
-                    disabled={!item.email}
-                  >
-                    <Mail size={16} />
-                    Reply to customer
-                  </button>
-                )}
-
-                <div className="admin-enquiry-bottom">
-                  <small>
-                    {safeDate(item.createdAt)?.toLocaleString() || 'Date unavailable'}
-                  </small>
-
-                  <label>
-                    Status
-                    <select
-                      value={item.status || 'Pending'}
-                      disabled={updating === item.id}
-                      onChange={(event) =>
-                        changeStatus(item.id, event.target.value as EnquiryStatus)
-                      }
-                    >
-                      <option value="Pending">Pending</option>
-                      <option value="Contacted">Contacted</option>
-                      <option value="Completed">Completed</option>
-                    </select>
-                    {updating === item.id && <small>Saving...</small>}
-                  </label>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
       </div>
     </section>
   )
