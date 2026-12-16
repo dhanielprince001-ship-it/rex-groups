@@ -284,6 +284,7 @@ export default function Marketplace() {
   // SELLER ORDERS STATE
   const [sellerOrders, setSellerOrders] = useState<SellerOrder[]>([])
   const [showSales, setShowSales] = useState(false)
+  const [agreedSellerTerms, setAgreedSellerTerms] = useState(false)
   const [ordersShown, setOrdersShown] = useState(10)
   const [loadingOrders, setLoadingOrders] = useState(false)
   const [updatingOrder, setUpdatingOrder] = useState<string | null>(null)
@@ -574,6 +575,13 @@ export default function Marketplace() {
       return
     }
 
+    if (!store && !agreedSellerTerms) {
+      setError(
+        'Please agree to the Terms of Service, Privacy Policy and Refund Policy before applying.',
+      )
+      return
+    }
+
     if (storeName.trim().length < 3) {
       setError('Store name must contain at least 3 characters.')
       return
@@ -700,11 +708,28 @@ export default function Marketplace() {
         await updateDoc(storeRef, updateData)
         setMessage('Store details updated successfully.')
       } else {
-        await setDoc(storeRef, {
+        const newStore = {
           ...storeData,
           status: 'Pending',
           createdAt: serverTimestamp(),
-        })
+        }
+
+        try {
+          // Keep a record of when the seller accepted the policies.
+          await setDoc(storeRef, {
+            ...newStore,
+            termsAcceptedAt: serverTimestamp(),
+            termsVersion: '2026-12-16',
+          })
+        } catch (recordError) {
+          // If the database rules do not allow the extra fields, still save
+          // the application (the seller already ticked the box).
+          if ((recordError as { code?: string })?.code !== 'permission-denied') {
+            throw recordError
+          }
+
+          await setDoc(storeRef, newStore)
+        }
 
         setMessage('Store application submitted. Awaiting approval.')
       }
@@ -1230,6 +1255,32 @@ export default function Marketplace() {
             disabled={savingStore || storeLocked}
           />
         </div>
+
+        {!store && (
+          <label className="consent-check">
+            <input
+              type="checkbox"
+              checked={agreedSellerTerms}
+              onChange={(e) => setAgreedSellerTerms(e.target.checked)}
+              required
+            />
+            <span>
+              I have read and agree to the{' '}
+              <Link to="/terms" target="_blank" rel="noreferrer">
+                Terms of Service
+              </Link>
+              ,{' '}
+              <Link to="/privacy" target="_blank" rel="noreferrer">
+                Privacy Policy
+              </Link>{' '}
+              and{' '}
+              <Link to="/refunds" target="_blank" rel="noreferrer">
+                Refund &amp; Dispute Policy
+              </Link>
+              , including the seller rules and platform commission.
+            </span>
+          </label>
+        )}
 
         {!storeLocked && (
           <button
