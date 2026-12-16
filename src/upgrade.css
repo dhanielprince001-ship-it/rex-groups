@@ -537,3 +537,19 @@ body {
     display: block !important;
   }
 }
+
+/* Group titles inside the admin Overview */
+.admin-group-title {
+  margin: 34px 0 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 1.4px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.admin-pane > .admin-group-title:first-child {
+  margin-top: 6px;
+}
