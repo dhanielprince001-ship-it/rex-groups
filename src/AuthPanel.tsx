@@ -611,6 +611,7 @@ export function AuthSection() {
 
   const [mode, setMode] = useState<Mode>('login')
   const [name, setName] = useState('')
+  const [agreed, setAgreed] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loading, setLoading] = useState(false)
@@ -638,6 +639,13 @@ export function AuthSection() {
 
     if (!auth) {
       setNotice('Firebase is not configured.')
+      return
+    }
+
+    if (mode === 'register' && !agreed) {
+      setNotice(
+        'Please agree to the Terms, Privacy Policy and Refund Policy to create an account.',
+      )
       return
     }
 
@@ -817,6 +825,32 @@ export function AuthSection() {
                 />
               </label>
 
+              {mode === 'register' && (
+                <label className="consent-check">
+                  <input
+                    type="checkbox"
+                    checked={agreed}
+                    onChange={(e) => setAgreed(e.target.checked)}
+                    required
+                  />
+                  <span>
+                    I agree to the{' '}
+                    <Link to="/terms" target="_blank" rel="noreferrer">
+                      Terms of Service
+                    </Link>
+                    ,{' '}
+                    <Link to="/privacy" target="_blank" rel="noreferrer">
+                      Privacy Policy
+                    </Link>{' '}
+                    and{' '}
+                    <Link to="/refunds" target="_blank" rel="noreferrer">
+                      Refund &amp; Dispute Policy
+                    </Link>
+                    .
+                  </span>
+                </label>
+              )}
+
               <button
                 type="submit"
                 disabled={loading || !auth}
@@ -847,6 +881,14 @@ export function AuthSection() {
                 ? 'Connecting...'
                 : 'Continue with Google'}
             </button>
+
+            <p className="consent-note">
+              By continuing with Google you agree to our{' '}
+              <Link to="/terms" target="_blank" rel="noreferrer">Terms</Link>,{' '}
+              <Link to="/privacy" target="_blank" rel="noreferrer">Privacy Policy</Link>{' '}
+              and{' '}
+              <Link to="/refunds" target="_blank" rel="noreferrer">Refund Policy</Link>.
+            </p>
 
             <button
               type="button"
