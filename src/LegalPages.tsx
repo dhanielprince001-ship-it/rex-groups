@@ -100,6 +100,7 @@ export function PrivacyPolicy() {
             'Google Firebase, for sign-in and for storing account and order data.',
             'Cloudinary, for storing product and store images.',
             'Email services (such as Resend and EmailJS), for sending receipts, alerts and contact messages.',
+            'Vercel, which hosts our website and provides simple visitor statistics (pages viewed, country and device type) without cookies and without following you across other sites.',
             'Sellers, who receive the buyer name, phone number and delivery address for orders they must fulfil.',
             'Authorities, where the law requires it or to protect against fraud or harm.',
           ],
