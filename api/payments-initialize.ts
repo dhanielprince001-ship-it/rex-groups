@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto'
 import { initializeApp, getApps, cert } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { FieldValue, getFirestore } from 'firebase-admin/firestore'
@@ -95,6 +96,67 @@ export default async function handler(
     if (order.customerId !== decoded.uid) {
       return res.status(403).json({
         error: 'You cannot pay for this order.',
+      })
+    }
+
+    // CONFIRM A PAYMENT DIRECTLY WITH PAYSTACK.
+    // Normally Paystack's webhook marks the order paid. This check asks Paystack
+    // itself, so a delayed or missing webhook never leaves a paid order as unpaid.
+    // It only runs the same trusted webhook logic, using data fetched from Paystack.
+    if (req.body?.action === 'verify') {
+      if (order.paymentStatus === 'Paid') {
+        return res.status(200).json({ paid: true })
+      }
+
+      const knownReference =
+        typeof order.paymentReference === 'string' ? order.paymentReference : ''
+
+      if (!knownReference) {
+        return res.status(200).json({ paid: false })
+      }
+
+      const verifyResponse = await fetch(
+        `https://api.paystack.co/transaction/verify/${encodeURIComponent(knownReference)}`,
+        { headers: { Authorization: `Bearer ${secret}` } },
+      )
+      const verifyResult = await verifyResponse.json().catch(() => ({})) as any
+
+      if (
+        !verifyResponse.ok ||
+        verifyResult.status !== true ||
+        verifyResult.data?.status !== 'success'
+      ) {
+        return res.status(200).json({ paid: false })
+      }
+
+      const rawEvent = JSON.stringify({
+        event: 'charge.success',
+        data: verifyResult.data,
+      })
+      const signature = createHmac('sha512', secret).update(rawEvent).digest('hex')
+      const hookBase =
+        process.env.APP_BASE_URL ||
+        (process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : '')
+
+      if (hookBase) {
+        const hookResponse = await fetch(`${hookBase}/api/paystack-webhook`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-paystack-signature': signature,
+          },
+          body: rawEvent,
+        })
+
+        if (!hookResponse.ok) {
+          console.error('Payment confirm: webhook replied', hookResponse.status)
+        }
+      }
+
+      const fresh = await orderRef.get()
+
+      return res.status(200).json({
+        paid: fresh.data()?.paymentStatus === 'Paid',
       })
     }
 
