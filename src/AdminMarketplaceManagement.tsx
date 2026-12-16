@@ -457,12 +457,12 @@ export default function AdminMarketplaceManagement() {
         {(
           [
             'overview',
-            'sellers',
-            'verification',
             'orders',
             'payouts',
-            'transactions',
             'cases',
+            'sellers',
+            'verification',
+            'transactions',
             'reviews',
             'discounts',
           ] as const
