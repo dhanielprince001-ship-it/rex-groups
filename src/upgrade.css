@@ -427,3 +427,37 @@ body {
 #seller-delivery {
   scroll-margin-top: 100px;
 }
+
+/* ---------- Terms agreement checkbox ---------- */
+.consent-check {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 14px 0;
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: left;
+  cursor: pointer;
+}
+
+.consent-check input[type='checkbox'] {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  accent-color: var(--accent, #d6ff65);
+}
+
+.consent-check a,
+.consent-note a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.consent-note {
+  margin: 12px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+  opacity: 0.75;
+}
