@@ -25,7 +25,7 @@
       "destination": "https://rex-groups.firebaseapp.com/__/firebase/init.json"
     },
     {
-      "source": "/((?!api/|__/|assets/|icons/|sw\\.js|manifest\\.webmanifest|offline\\.html).*)",
+      "source": "/((?!api/|__/|assets/|icons/|sw\\.js|manifest\\.webmanifest|offline\\.html|robots\\.txt|sitemap\\.xml|og-image\\.png|_vercel/).*)",
       "destination": "/index.html"
     }
   ],
