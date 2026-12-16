@@ -354,3 +354,76 @@ body {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* ---------- Seller page: collapsible sales + quick jump ---------- */
+.seller-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 22px 0;
+}
+
+.seller-jump button {
+  padding: 10px 16px;
+  border: 1px solid var(--rm-line, var(--line));
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.seller-jump button:hover {
+  border-color: var(--rm-accent, var(--accent));
+}
+
+.seller-sales-toggle-wrap {
+  margin: 22px 0;
+  scroll-margin-top: 100px;
+}
+
+.seller-sales-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  width: 100%;
+  padding: 18px 20px;
+  border: 1px solid var(--rm-line, var(--line));
+  border-radius: 18px;
+  background: var(--rm-paper, transparent);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.seller-sales-toggle strong {
+  display: block;
+  font-size: 18px;
+}
+
+.seller-sales-toggle small {
+  display: block;
+  margin-top: 4px;
+  font-size: 13px;
+  opacity: 0.7;
+}
+
+.seller-sales-chevron {
+  flex-shrink: 0;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.seller-show-more {
+  display: block;
+  margin: 20px auto 0;
+}
+
+#seller-products,
+#seller-delivery {
+  scroll-margin-top: 100px;
+}
