@@ -1,5 +1,5 @@
 
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -239,12 +239,66 @@ export default function MarketplaceOrders() {
   const [payingId, setPayingId] = useState('')
   const [payError, setPayError] = useState<{ id: string; text: string } | null>(null)
 
+  // Safety net: ask the server to confirm with Paystack for any order still
+  // awaiting payment, so a delayed webhook never leaves a paid order as unpaid.
+  const checkedRef = useRef<Set<string>>(new Set())
+  const verifyRef = useRef<(force?: boolean) => Promise<void>>(async () => {})
+
+  const verifyAwaiting = useCallback(
+    async (force = false) => {
+      if (!user) return
+
+      const waiting = orders.filter(
+        (order) =>
+          order.status === 'Awaiting Payment' &&
+          order.paymentStatus !== 'Paid' &&
+          (force || !checkedRef.current.has(order.id)),
+      )
+
+      if (!waiting.length) return
+
+      waiting.forEach((order) => checkedRef.current.add(order.id))
+
+      try {
+        const token = await user.getIdToken()
+        let anyPaid = false
+
+        await Promise.all(
+          waiting.map(async (order) => {
+            const response = await fetch('/api/payments-initialize', {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({ orderId: order.id, action: 'verify' }),
+            })
+            const data = await readJson(response)
+
+            if (response.ok && data.paid === true) anyPaid = true
+          }),
+        )
+
+        if (anyPaid) void load(true)
+      } catch {
+        // Silent: the normal webhook update still applies.
+      }
+    },
+    [user, orders, load],
+  )
+
+  useEffect(() => {
+    verifyRef.current = verifyAwaiting
+    void verifyAwaiting()
+  }, [verifyAwaiting])
+
   useEffect(() => {
     if (!returning || !user) return
 
     let tries = 0
     const timer = window.setInterval(() => {
       tries += 1
+      void verifyRef.current(true)
       void load(true)
       if (tries >= 6) window.clearInterval(timer)
     }, 5000)
