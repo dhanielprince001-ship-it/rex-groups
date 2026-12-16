@@ -1,420 +1,1651 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { collection, doc, limit, onSnapshot, orderBy, query } from 'firebase/firestore'
-import { Download, Loader2, Search, Send } from 'lucide-react'
+import AdminRequestsPanel from './bds/AdminRequestsPanel'
+import AdminAlerts from './AdminAlerts'
+import AdminOverview from './AdminOverview'
+import AdminShowcase from './AdminShowcase'
+import GoLiveChecklist from './GoLiveChecklist'
+import { useStaffRole } from './bds/useStaffRole'
+import {
+  collection,
+  deleteDoc,
+  doc,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  updateDoc,
+} from 'firebase/firestore'
+
+import {
+  ShieldCheck,
+  Inbox,
+  Clock,
+  CheckCircle2,
+  RefreshCw,
+  BarChart3,
+  Activity,
+  Users,
+  Search,
+  Mail,
+  Calendar,
+  Download,
+  FileText,
+  Filter,
+  X,
+  Send,
+  Phone,
+  Star,
+  MessageSquare,
+  Trash2,
+  Edit3,
+} from 'lucide-react'
 
 import { db } from './firebase'
 import { useAuth } from './AuthPanel'
-import { bdsApi } from './bds/api'
-import { SERVICES } from './bds/catalog'
-import AdminQuotePanel from './bds/AdminQuotePanel'
-import AttachmentList from './bds/AttachmentList'
-import DisputesPanel from './bds/DisputesPanel'
-import StaffPanel from './bds/StaffPanel'
-import { useStaffRole } from './bds/useStaffRole'
-import { BarChart, BarLegend, LineChart } from './bds/charts'
-import {
-  ADMIN_UID, STATUSES, fmtDate, fmtDateTime, naira, statusClass, toDate,
-  type BdsActivity, type BdsClientRecord, type BdsMessage, type BdsRequest, type BdsServiceOverride, type BdsUpdate, type RequestStatus, type ServiceId,
-} from './bds/types'
-import './bds.css'
+import { EMAILJS_PUBLIC_KEY, EMAILJS_SERVICE_ID } from './siteConfig'
+import AdminMarketplaceManagement from './AdminMarketplaceManagement'
 
-type Tab = 'requests' | 'disputes' | 'clients' | 'services' | 'analytics' | 'activity' | 'staff'
-interface Profile { id: string; name?: string; email?: string; phone?: string }
 
-const time = (r: BdsRequest) => toDate(r.updatedAt)?.getTime() ?? 0
+// EmailJS configuration
+const EMAILJS_REPLY_TEMPLATE_ID = 'template_e2pq1x7'
 
-function useCollection<T>(name: string, enabled: boolean, extra: ReturnType<typeof limit>[] = []) {
-  const [rows, setRows] = useState<T[]>([])
-  const [error, setError] = useState('')
-  useEffect(() => {
-    if (!db || !enabled) return
-    return onSnapshot(
-      query(collection(db, name), ...extra),
-      (s) => setRows(s.docs.map((d) => ({ id: d.id, ...d.data() }) as T)),
-      () => setError(`Could not load ${name}.`),
-    )
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [name, enabled])
-  return { rows, error }
+type EnquiryStatus = 'Pending' | 'Contacted' | 'Completed'
+type FilterStatus = 'All' | EnquiryStatus
+
+type Enquiry = {
+  id: string
+  name: string
+  email: string
+  phone?: string
+  business?: string
+  customerType?: string
+  service?: string
+  source?: string
+  message: string
+  status?: EnquiryStatus
+  createdAt?: { toDate: () => Date }
 }
 
-export default function AdminBdsDashboard() {
-  const { user, ready } = useAuth()
-  const { role, level, loading: roleLoading } = useStaffRole()
-  const isStaff = level >= 1 // support, manager or owner
-  const [tab, setTab] = useState<Tab>('requests')
+type Customer = {
+  id: string
+  uid: string
+  name?: string
+  email?: string
+  photoURL?: string
+  provider?: string
+  createdAt?: { toDate: () => Date }
+  lastSignInAt?: { toDate: () => Date }
+}
 
-  const reqs = useCollection<BdsRequest>('bdsRequests', isStaff)
-  const profiles = useCollection<Profile>('profiles', level >= 3)
-  const clientRecs = useCollection<BdsClientRecord>('bdsClients', level >= 2)
-  const svcs = useCollection<BdsServiceOverride>('bdsServices', isStaff)
-  const [activity, setActivity] = useState<BdsActivity[]>([])
+type ReviewStatus = 'Pending' | 'Approved' | 'Rejected'
+
+type Review = {
+  id: string
+  name: string
+  email?: string
+  rating: number
+  comment: string
+  status: ReviewStatus
+  adminReply?: string
+  adminReplyAt?: { toDate: () => Date }
+  createdAt?: { toDate: () => Date }
+}
+
+type StoreStatus = 'Pending' | 'Approved' | 'Rejected' | 'Suspended' | 'Removed'
+
+type Store = {
+  id: string
+  ownerId: string
+  ownerName: string
+  name: string
+  description: string
+  category: string
+  status: StoreStatus
+  createdAt?: { toDate: () => Date }
+  updatedAt?: { toDate: () => Date }
+}
+
+function safeDate(value?: { toDate: () => Date }): Date | null {
+  try {
+    const date = value?.toDate()
+    return date && !Number.isNaN(date.getTime()) ? date : null
+  } catch {
+    return null
+  }
+}
+
+function formatDate(value?: { toDate: () => Date }) {
+  return (
+    safeDate(value)?.toLocaleDateString(undefined, {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }) || '—'
+  )
+}
+
+function escapeCSV(value: unknown) {
+  const text = String(value ?? '')
+  return `"${text.replace(/"/g, '""')}"`
+}
+
+function downloadCSV(enquiries: Enquiry[]) {
+  const headings = [
+    'Customer',
+    'Email',
+    'Phone',
+    'Business',
+    'Customer Type',
+    'Service',
+    'Source',
+    'Message',
+    'Status',
+    'Date',
+  ]
+
+  const rows = enquiries.map((item) => [
+    item.name,
+    item.email,
+    item.phone || 'Not provided',
+    item.business || 'General enquiry',
+    item.customerType || '',
+    item.service || '',
+    item.source || '',
+    item.message,
+    item.status || 'Pending',
+    safeDate(item.createdAt)?.toISOString() || '',
+  ])
+
+  const csv = [
+    headings.map(escapeCSV).join(','),
+    ...rows.map((row) => row.map(escapeCSV).join(',')),
+  ].join('\n')
+
+  const blob = new Blob(['\uFEFF' + csv], {
+    type: 'text/csv;charset=utf-8;',
+  })
+
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+
+  link.href = url
+  link.download = `rex-groups-enquiries-${new Date()
+    .toISOString()
+    .slice(0, 10)}.csv`
+
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+type AdminTab =
+  | 'overview'
+  | 'marketplace'
+  | 'projects'
+  | 'enquiries'
+  | 'customers'
+  | 'settings'
+
+const ADMIN_TABS: { id: AdminTab; label: string }[] = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'marketplace', label: 'Marketplace' },
+  { id: 'projects', label: 'Projects' },
+  { id: 'enquiries', label: 'Enquiries' },
+  { id: 'customers', label: 'Customers' },
+  { id: 'settings', label: 'Settings' },
+]
+
+export default function AdminDashboard() {
+  const { user, ready: authReadyRaw } = useAuth()
+  const { role: staffRoleName, loading: roleLoading } = useStaffRole()
+  const authReady = authReadyRaw && !roleLoading
+
+  const [enquiries, setEnquiries] = useState<Enquiry[]>([])
+  const [customers, setCustomers] = useState<Customer[]>([])
+  const [reviews, setReviews] = useState<Review[]>([])
+  const [reviewEmails, setReviewEmails] = useState<Record<string, string>>({})
+  const [stores, setStores] = useState<Store[]>([])
+
+  const [adminTab, setAdminTab] = useState<AdminTab>(() => {
+    try {
+      const saved = sessionStorage.getItem('rex-admin-main-tab')
+      return ADMIN_TABS.some((tab) => tab.id === saved)
+        ? (saved as AdminTab)
+        : 'overview'
+    } catch {
+      return 'overview'
+    }
+  })
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('rex-admin-main-tab', adminTab)
+    } catch {
+      // Storage unavailable: the tab simply is not remembered.
+    }
+  }, [adminTab])
 
   useEffect(() => {
-    if (!db || !isStaff) return
-    return onSnapshot(query(collection(db, 'bdsActivity'), orderBy('createdAt', 'desc'), limit(60)),
-      (s) => setActivity(s.docs.map((d) => ({ id: d.id, ...d.data() }) as BdsActivity)), () => undefined)
-  }, [isStaff])
-
-  // Managers do not read the full customer list; build it from their requests instead.
-  const derivedClients = useMemo(() => {
-    const seen = new Map<string, Profile>()
-    for (const r of reqs.rows) {
-      if (!seen.has(r.clientId)) seen.set(r.clientId, { id: r.clientId, name: r.clientName, email: r.clientEmail })
+    // The alert bar asks for a marketplace tab (e.g. payouts): show that area.
+    const open = () => {
+      setAdminTab('marketplace')
+      window.scrollTo({ top: 0, behavior: 'smooth' })
     }
-    return [...seen.values()]
-  }, [reqs.rows])
 
-  const requests = useMemo(() => [...reqs.rows].sort((a, b) => time(b) - time(a)), [reqs.rows])
+    window.addEventListener('rex-admin-tab', open)
 
-  if (!ready || roleLoading) return <section className="section-wrap section-block bds"><p className="bds-muted">Loading…</p></section>
-  if (!isStaff) {
+    return () => window.removeEventListener('rex-admin-tab', open)
+  }, [])
+
+  const [reviewsLoading, setReviewsLoading] = useState(true)
+  const [storesLoading, setStoresLoading] = useState(true)
+
+  const [reviewFilter, setReviewFilter] = useState<ReviewStatus | 'All'>('All')
+  const [loading, setLoading] = useState(true)
+  const [customersLoading, setCustomersLoading] = useState(true)
+
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState('')
+  const [updating, setUpdating] = useState('')
+
+  const [customerSearch, setCustomerSearch] = useState('')
+  const [enquirySearch, setEnquirySearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState<FilterStatus>('All')
+
+  const [replyingTo, setReplyingTo] = useState('')
+  const [replyMessage, setReplyMessage] = useState('')
+  const [sendingReply, setSendingReply] = useState(false)
+
+  const [replyingToReview, setReplyingToReview] = useState('')
+  const [reviewReplyMessage, setReviewReplyMessage] = useState('')
+  const [savingReviewReply, setSavingReviewReply] = useState(false)
+
+  const isAdmin = staffRoleName === 'admin'
+
+  const filteredEnquiries = useMemo(() => {
+    const search = enquirySearch.trim().toLowerCase()
+
+    return enquiries.filter((item) => {
+      const matchesStatus =
+        statusFilter === 'All' ||
+        (item.status || 'Pending') === statusFilter
+
+      const matchesSearch =
+        !search ||
+        (item.name || '').toLowerCase().includes(search) ||
+        (item.email || '').toLowerCase().includes(search) ||
+        (item.phone || '').toLowerCase().includes(search) ||
+        (item.business || '').toLowerCase().includes(search) ||
+        (item.customerType || '').toLowerCase().includes(search) ||
+        (item.service || '').toLowerCase().includes(search) ||
+        (item.source || '').toLowerCase().includes(search) ||
+        (item.message || '').toLowerCase().includes(search)
+
+      return matchesStatus && matchesSearch
+    })
+  }, [enquiries, enquirySearch, statusFilter])
+
+  useEffect(() => {
+    if (!authReady || !isAdmin) {
+      setLoading(false)
+      setCustomersLoading(false)
+      setReviewsLoading(false)
+      setStoresLoading(false)
+
+      setEnquiries([])
+      setCustomers([])
+      setReviews([])
+      setStores([])
+
+      return
+    }
+
+    const firestore = db
+
+    if (!firestore) {
+      setError('Firestore is not initialized. Check Firebase configuration.')
+
+      setLoading(false)
+      setCustomersLoading(false)
+      setReviewsLoading(false)
+      setStoresLoading(false)
+
+      return
+    }
+
+    setLoading(true)
+    setCustomersLoading(true)
+    setReviewsLoading(true)
+    setStoresLoading(true)
+    setError('')
+
+    const enquiriesQuery = query(
+      collection(firestore, 'enquiries'),
+      orderBy('createdAt', 'desc'),
+    )
+
+    const profilesQuery = query(
+      collection(firestore, 'profiles'),
+      orderBy('createdAt', 'desc'),
+    )
+
+    const reviewsQuery = query(
+      collection(firestore, 'reviews'),
+      orderBy('createdAt', 'desc'),
+    )
+
+    const storesQuery = query(
+      collection(firestore, 'stores'),
+      orderBy('createdAt', 'desc'),
+    )
+
+    const unsubscribeEnquiries = onSnapshot(
+      enquiriesQuery,
+      (snapshot) => {
+        setEnquiries(
+          snapshot.docs.map((item) => ({
+            id: item.id,
+            ...item.data(),
+          })) as Enquiry[],
+        )
+
+        setLoading(false)
+      },
+      (err) => {
+        console.error('Enquiries error:', err)
+        setError('Unable to load enquiries. Check Firestore rules.')
+        setLoading(false)
+      },
+    )
+
+    const unsubscribeCustomers = onSnapshot(
+      profilesQuery,
+      (snapshot) => {
+        setCustomers(
+          snapshot.docs.map((item) => ({
+            id: item.id,
+            ...item.data(),
+          })) as Customer[],
+        )
+
+        setCustomersLoading(false)
+      },
+      (err) => {
+        console.error('Customer profiles error:', err)
+        setError('Unable to load customers. Check your profiles collection rules.')
+        setCustomersLoading(false)
+      },
+    )
+
+    const unsubscribeReviews = onSnapshot(
+      reviewsQuery,
+      (snapshot) => {
+        setReviews(
+          snapshot.docs.map((item) => ({
+            id: item.id,
+            ...item.data(),
+          })) as Review[],
+        )
+
+        setReviewsLoading(false)
+      },
+      (err) => {
+        console.error('Reviews error:', err)
+        setError('Unable to load customer reviews. Check your reviews rules.')
+        setReviewsLoading(false)
+      },
+    )
+
+    const unsubscribeReviewContacts = onSnapshot(
+      collection(firestore, 'reviewContacts'),
+      (snapshot) => {
+        const emails: Record<string, string> = {}
+
+        snapshot.docs.forEach((item) => {
+          const email = item.data().email
+
+          if (typeof email === 'string') emails[item.id] = email
+        })
+
+        setReviewEmails(emails)
+      },
+      (err) => {
+        console.error('Review contacts error:', err)
+      },
+    )
+
+    const unsubscribeStores = onSnapshot(
+      storesQuery,
+      (snapshot) => {
+        setStores(
+          snapshot.docs.map((item) => ({
+            id: item.id,
+            ...item.data(),
+          })) as Store[],
+        )
+
+        setStoresLoading(false)
+      },
+      (err) => {
+        console.error('Stores error:', err)
+        setError('Unable to load store applications. Check your Firestore rules.')
+        setStoresLoading(false)
+      },
+    )
+
+    return () => {
+      unsubscribeEnquiries()
+      unsubscribeCustomers()
+      unsubscribeReviews()
+      unsubscribeReviewContacts()
+      unsubscribeStores()
+    }
+  }, [authReady, isAdmin])
+
+  async function changeStatus(id: string, status: EnquiryStatus) {
+    const firestore = db
+    if (!firestore || !isAdmin) return
+
+    setUpdating(id)
+    setError('')
+    setSuccess('')
+
+    try {
+      await updateDoc(doc(firestore, 'enquiries', id), {
+        status,
+        updatedAt: serverTimestamp(),
+      })
+
+      setSuccess('Enquiry status updated successfully.')
+    } catch (err) {
+      console.error('Status update failed:', err)
+      setError('Could not update this enquiry. Please try again.')
+    } finally {
+      setUpdating('')
+    }
+  }
+
+  async function changeReviewStatus(id: string, status: ReviewStatus) {
+    const firestore = db
+    if (!firestore || !isAdmin) return
+
+    setUpdating(id)
+    setError('')
+    setSuccess('')
+
+    try {
+      await updateDoc(doc(firestore, 'reviews', id), {
+        status,
+        updatedAt: serverTimestamp(),
+      })
+
+      setSuccess(`Review marked as ${status.toLowerCase()}.`)
+    } catch (err) {
+      console.error('Review update failed:', err)
+      setError('Could not update this review. Please try again.')
+    } finally {
+      setUpdating('')
+    }
+  }
+
+  async function changeStoreStatus(id: string, status: StoreStatus) {
+    const firestore = db
+
+    if (!firestore || !isAdmin) {
+      setError('Administrator permission is required.')
+      return
+    }
+
+    setUpdating(id)
+    setError('')
+    setSuccess('')
+
+    try {
+      await updateDoc(doc(firestore, 'stores', id), {
+        status,
+        updatedAt: serverTimestamp(),
+      })
+
+      setSuccess(`Store successfully marked as ${status.toLowerCase()}.`)
+    } catch (err) {
+      console.error('Store status update failed:', err)
+      setError('Could not update this store. Please try again.')
+    } finally {
+      setUpdating('')
+    }
+  }
+
+  // Delete a store. Stores with no orders are erased (with their images);
+  // stores with order history are removed (hidden) so records are kept.
+  async function deleteStore(store: Store) {
+    if (!user || !isAdmin) {
+      setError('Administrator permission is required.')
+      return
+    }
+
+    const name = store.name || store.id
+
+    const typed = window.prompt(
+      `Delete "${name}"?\n\nIf it has no orders, the store, its products, ratings and images are erased permanently. If it has order history, it is removed (hidden) instead and records are kept.\n\nType the store name to confirm:`,
+    )
+
+    if (!typed) return
+
+    if (typed.trim().toLowerCase() !== name.trim().toLowerCase()) {
+      setError('The name you typed did not match. Nothing was deleted.')
+      return
+    }
+
+    setUpdating(store.id)
+    setError('')
+    setSuccess('')
+
+    async function call(body: Record<string, unknown>) {
+      const token = await user!.getIdToken()
+
+      const response = await fetch('/api/admin-marketplace', {
+        method: 'PATCH',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      })
+
+      const result = await response.json().catch(() => ({}))
+
+      if (!response.ok) {
+        const failure = new Error(
+          result.error || 'The request could not be completed.',
+        ) as Error & { needsConfirm?: boolean }
+
+        failure.needsConfirm = result.needsConfirm === true
+        throw failure
+      }
+
+      return result
+    }
+
+    try {
+      try {
+        const result = await call({
+          action: 'store-delete',
+          storeId: store.id,
+          confirmName: typed,
+          reason: 'Deleted from the admin dashboard',
+        })
+
+        setSuccess(
+          result.imagesFailed
+            ? `Store deleted. ${result.imagesFailed} image(s) could not be removed from Cloudinary.`
+            : 'Store deleted permanently.',
+        )
+        return
+      } catch (err) {
+        if (!(err instanceof Error) || !err.message.includes('order history')) {
+          throw err
+        }
+      }
+
+      // Has orders: fall back to removing the store.
+      const reason = window.prompt(
+        `"${name}" has order history, so it cannot be erased. It can be removed instead: the store and its products are hidden, and orders and payment records are kept.\n\nReason for removing (required):`,
+      )
+
+      if (!reason || reason.trim().length < 5) {
+        setError('Nothing was deleted.')
+        return
+      }
+
+      try {
+        await call({ action: 'store-remove', storeId: store.id, reason })
+      } catch (err) {
+        if (
+          err instanceof Error &&
+          (err as Error & { needsConfirm?: boolean }).needsConfirm &&
+          window.confirm(`${err.message}\n\nRemove the store anyway?`)
+        ) {
+          await call({
+            action: 'store-remove',
+            storeId: store.id,
+            reason,
+            force: true,
+          })
+        } else {
+          throw err
+        }
+      }
+
+      setSuccess('Store removed. Its orders and payment records were kept.')
+    } catch (err) {
+      console.error('Store delete failed:', err)
+      setError(
+        err instanceof Error ? err.message : 'Could not delete this store.',
+      )
+    } finally {
+      setUpdating('')
+    }
+  }
+
+  async function removeReview(id: string) {
+    const firestore = db
+    if (!firestore || !isAdmin) return
+
+    if (!window.confirm('Delete this review permanently?')) return
+
+    setUpdating(id)
+    setError('')
+    setSuccess('')
+
+    try {
+      await deleteDoc(doc(firestore, 'reviews', id))
+      setSuccess('Review deleted.')
+    } catch (err) {
+      console.error('Review delete failed:', err)
+      setError('Could not delete this review. Please try again.')
+    } finally {
+      setUpdating('')
+    }
+  }
+
+  async function saveReviewReply(review: Review) {
+    const firestore = db
+    const message = reviewReplyMessage.trim()
+
+    if (!firestore || !isAdmin) {
+      setError('Administrator permission is required.')
+      return
+    }
+
+    if (review.status !== 'Approved') {
+      setError('Only approved reviews can receive public replies.')
+      return
+    }
+
+    if (!message) {
+      setError('Please write a reply before publishing.')
+      return
+    }
+
+    if (message.length > 1000) {
+      setError('Your reply must be 1,000 characters or fewer.')
+      return
+    }
+
+    setSavingReviewReply(true)
+    setError('')
+    setSuccess('')
+
+    try {
+      await updateDoc(doc(firestore, 'reviews', review.id), {
+        adminReply: message,
+        adminReplyAt: serverTimestamp(),
+      })
+
+      setSuccess('Your company reply has been published.')
+      setReplyingToReview('')
+      setReviewReplyMessage('')
+    } catch (err) {
+      console.error('Review reply failed:', err)
+      setError('Could not publish the reply. Please try again.')
+    } finally {
+      setSavingReviewReply(false)
+    }
+  }
+
+  async function removeReviewReply(id: string) {
+    const firestore = db
+    if (!firestore || !isAdmin) return
+
+    if (!window.confirm('Remove this company reply?')) return
+
+    setUpdating(id)
+    setError('')
+    setSuccess('')
+
+    try {
+      await updateDoc(doc(firestore, 'reviews', id), {
+        adminReply: '',
+        adminReplyAt: null,
+      })
+
+      setSuccess('Company reply removed.')
+    } catch (err) {
+      console.error('Removing review reply failed:', err)
+      setError('Could not remove the company reply.')
+    } finally {
+      setUpdating('')
+    }
+  }
+
+  async function sendCustomerReply(item: Enquiry) {
+    const message = replyMessage.trim()
+
+    if (!isAdmin) {
+      setError('Administrator permission is required.')
+      return
+    }
+
+    if (!item.email) {
+      setError('This customer does not have an email address.')
+      return
+    }
+
+    if (!message) {
+      setError('Please write a message before sending.')
+      return
+    }
+
+    setSendingReply(true)
+    setError('')
+    setSuccess('')
+
+    try {
+      const response = await fetch(
+        'https://api.emailjs.com/api/v1.0/email/send',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            service_id: EMAILJS_SERVICE_ID,
+            template_id: EMAILJS_REPLY_TEMPLATE_ID,
+            user_id: EMAILJS_PUBLIC_KEY,
+            template_params: {
+              to_email: item.email,
+              to_name: item.name || 'Customer',
+              subject: 'Response to your enquiry — Rex Groups',
+              message,
+              reply_to: 'rexgroups.uk@gmail.com',
+              business: item.business || 'General enquiry',
+            },
+          }),
+        },
+      )
+
+      if (!response.ok) {
+        const responseText = await response.text()
+        throw new Error(responseText || 'Email could not be sent.')
+      }
+
+      const firestore = db
+
+      if (firestore) {
+        await updateDoc(doc(firestore, 'enquiries', item.id), {
+          status: 'Contacted',
+          updatedAt: serverTimestamp(),
+          lastReplyAt: serverTimestamp(),
+        })
+      }
+
+      setSuccess(`Your reply was sent to ${item.email}.`)
+      setReplyMessage('')
+      setReplyingTo('')
+    } catch (err) {
+      console.error('Customer reply failed:', err)
+      setError('Unable to send the reply. Check your EmailJS template and settings.')
+    } finally {
+      setSendingReply(false)
+    }
+  }
+
+  if (!authReady) {
     return (
-      <section className="section-wrap section-block bds">
-        <div className="bds-panel bds-center">
-          <h2>Staff access only</h2>
-          <p className="bds-muted">{user ? 'This account does not have staff access.' : 'Sign in with your staff account.'}</p>
-          <Link className="button button-primary" to={user ? '/business-digital-solutions' : '/#account'}>{user ? 'Back' : 'Sign in'}</Link>
+      <section className="admin-section" id="admin">
+        <div className="admin-card">Checking administrator access...</div>
+      </section>
+    )
+  }
+
+  if (!user) {
+    return (
+      <section className="admin-section" id="admin">
+        <div className="admin-card admin-locked">
+          <ShieldCheck size={34} />
+          <h2>Administrator access</h2>
+          <p>Please sign in with your administrator account to continue.</p>
+          <Link to="/#account" className="admin-button">Go to sign in</Link>
         </div>
       </section>
     )
   }
 
-  const awaiting = requests.filter((r) => ['Submitted', 'Under review'].includes(r.status)).length
-  const tabs: [Tab, string][] = [
-    ['requests', `Requests (${awaiting} new)`],
-    ['disputes', 'Disputes'],
-    ...(level >= 2 ? ([['clients', 'Clients'], ['services', 'Services'], ['analytics', 'Analytics']] as [Tab, string][]) : []),
-    ['activity', 'Activity'],
-    ...(level >= 3 ? ([['staff', 'Staff']] as [Tab, string][]) : []),
-  ]
-
-  return (
-    <section className="section-wrap section-block bds">
-      <div className="section-kicker">{role === 'admin' ? 'ADMIN' : role.toUpperCase()} · BUSINESS DIGITAL SOLUTIONS</div>
-      <div className="section-heading"><h2>Projects <em>control room.</em></h2></div>
-      <div className="bds-tabs">{tabs.map(([k, label]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{label}</button>)}</div>
-      {reqs.error && <p className="bds-error" role="alert">{reqs.error}</p>}
-
-      {tab === 'requests' && <RequestsTab requests={requests} level={level} />}
-      {tab === 'disputes' && <DisputesPanel />}
-      {tab === 'clients' && level >= 2 && <ClientsTab requests={requests} profiles={level >= 3 ? profiles.rows : derivedClients} records={clientRecs.rows} />}
-      {tab === 'services' && level >= 2 && <ServicesTab overrides={svcs.rows} />}
-      {tab === 'analytics' && level >= 2 && <AnalyticsTab requests={requests} />}
-      {tab === 'staff' && level >= 3 && <StaffPanel />}
-      {tab === 'activity' && (
-        <div className="bds-panel">
-          <ul className="bds-activity">
-            {activity.length === 0 && <li className="bds-muted">No activity yet.</li>}
-            {activity.map((a) => <li key={a.id}><small>{fmtDateTime(a.createdAt)} · {a.actorRole}</small><span>{a.summary}</span></li>)}
-          </ul>
+  if (!isAdmin) {
+    return (
+      <section className="admin-section" id="admin">
+        <div className="admin-card admin-locked">
+          <ShieldCheck size={34} />
+          <h2>Access restricted</h2>
+          <p>This account does not have administrator permission.</p>
         </div>
-      )}
-    </section>
+      </section>
+    )
+  }
+
+  const pending = enquiries.filter(
+    (item) => (item.status || 'Pending') === 'Pending',
+  ).length
+
+  const contacted = enquiries.filter(
+    (item) => item.status === 'Contacted',
+  ).length
+
+  const completed = enquiries.filter(
+    (item) => item.status === 'Completed',
+  ).length
+
+  const completionRate = enquiries.length
+    ? Math.round((completed / enquiries.length) * 100)
+    : 0
+
+  const pendingStores = stores.filter(
+    (store) => store.status === 'Pending',
+  ).length
+
+  const now = new Date()
+
+  const monthlyData = Array.from({ length: 6 }, (_, index) => {
+    const date = new Date(
+      now.getFullYear(),
+      now.getMonth() - (5 - index),
+      1,
+    )
+
+    const count = enquiries.filter((item) => {
+      const enquiryDate = safeDate(item.createdAt)
+
+      return (
+        enquiryDate &&
+        enquiryDate.getMonth() === date.getMonth() &&
+        enquiryDate.getFullYear() === date.getFullYear()
+      )
+    }).length
+
+    return {
+      label: date.toLocaleDateString('en', { month: 'short' }),
+      count,
+    }
+  })
+
+  const maxMonthlyCount = Math.max(
+    ...monthlyData.map((item) => item.count),
+    1,
   )
-}
 
-function RequestsTab({ requests, level }: { requests: BdsRequest[]; level: number }) {
-  const [search, setSearch] = useState('')
-  const [filter, setFilter] = useState<'All' | RequestStatus>('All')
-  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const filteredCustomers = customers.filter((customer) => {
+    const search = customerSearch.trim().toLowerCase()
+    if (!search) return true
 
-  const shown = requests.filter((r) =>
-    (filter === 'All' || r.status === filter) &&
-    `${r.title} ${r.clientName} ${r.clientEmail} ${r.company}`.toLowerCase().includes(search.trim().toLowerCase()))
-  const selected = requests.find((r) => r.id === selectedId) ?? null
+    return (
+      (customer.name || '').toLowerCase().includes(search) ||
+      (customer.email || '').toLowerCase().includes(search) ||
+      customer.id.toLowerCase().includes(search)
+    )
+  })
+
+  const recentEnquiries = enquiries.slice(0, 5)
+
+  const filteredReviews = reviews.filter(
+    (review) =>
+      reviewFilter === 'All' ||
+      (review.status || 'Pending') === reviewFilter,
+  )
+
+  const pendingReviews = reviews.filter(
+    (review) => (review.status || 'Pending') === 'Pending',
+  ).length
+
+  function printReport() {
+    window.print()
+  }
 
   return (
-    <>
-      <div className="bds-toolbar">
-        <label className="bds-search"><Search size={15} aria-hidden="true" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search title, client, company" aria-label="Search requests" /></label>
-        <select value={filter} onChange={(e) => setFilter(e.target.value as 'All' | RequestStatus)} aria-label="Filter by status">
-          <option>All</option>{STATUSES.map((s) => <option key={s}>{s}</option>)}
-        </select>
-      </div>
-      <div className="bds-split">
-        <div className="bds-list">
-          {shown.length === 0 && <div className="bds-panel bds-center bds-muted">No requests match.</div>}
-          {shown.map((r) => (
-            <button key={r.id} className={`bds-item ${r.id === selectedId ? 'on' : ''}`} onClick={() => setSelectedId(r.id)}>
-              <strong>{r.title}</strong>
-              <span className={statusClass(r.status)}>{r.status}</span>
-              <small>{r.clientName} · {fmtDate(r.createdAt)}{r.lastMessageRole === 'client' ? ' · ● awaiting reply' : ''}</small>
+    <section className="admin-section" id="admin">
+      <div className="section-wrap">
+        <div className="admin-heading">
+          <div>
+            <span className="section-kicker">REX GROUPS — CONTROL CENTRE</span>
+            <h2>Admin <em>dashboard.</em></h2>
+            <p>Monitor customers, business enquiries and activity.</p>
+          </div>
+
+          <span className="admin-secure">
+            <ShieldCheck size={16} />
+            Secure access
+          </span>
+        </div>
+
+        {error && <p className="admin-error" role="alert">{error}</p>}
+        {success && <p className="admin-success" role="status">{success}</p>}
+
+        <AdminAlerts />
+
+        <nav className="admin-main-tabs" aria-label="Admin sections">
+          {ADMIN_TABS.map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className={adminTab === tab.id ? 'active' : ''}
+              aria-current={adminTab === tab.id ? 'page' : undefined}
+              onClick={() => setAdminTab(tab.id)}
+            >
+              {tab.label}
+              {tab.id === 'enquiries' && pending > 0 && (
+                <span className="admin-tab-badge">{pending}</span>
+              )}
+              {tab.id === 'customers' && pendingReviews > 0 && (
+                <span className="admin-tab-badge">{pendingReviews}</span>
+              )}
             </button>
           ))}
+        </nav>
+
+        <div className="admin-pane" hidden={adminTab !== 'overview'}>
+        <AdminOverview />
+
+        <div className="admin-report-actions">
+          <button
+            type="button"
+            className="admin-button"
+            onClick={() => downloadCSV(filteredEnquiries)}
+            disabled={filteredEnquiries.length === 0}
+          >
+            <Download size={17} />
+            Export enquiries CSV
+          </button>
+
+          <button type="button" className="admin-button" onClick={printReport}>
+            <FileText size={17} />
+            Print business report
+          </button>
         </div>
-        {selected ? <AdminDetail key={selected.id} request={selected} level={level} /> : <div className="bds-panel bds-center bds-muted">Select a request.</div>}
-      </div>
-    </>
-  )
-}
 
-function AdminDetail({ request, level }: { request: BdsRequest; level: number }) {
-  const { user } = useAuth()
-  const [updates, setUpdates] = useState<BdsUpdate[]>([])
-  const [messages, setMessages] = useState<BdsMessage[]>([])
-  const [busy, setBusy] = useState('')
-  const [error, setError] = useState('')
-  const [ok, setOk] = useState('')
-  const [note, setNote] = useState('')
-  const [assignee, setAssignee] = useState(request.assignee)
-  const [updateText, setUpdateText] = useState('')
-  const [progress, setProgress] = useState(request.progress)
-  const [reply, setReply] = useState('')
+        <div className="admin-stats">
+          <div className="admin-stat">
+            <Inbox size={22} />
+            <span>Total enquiries</span>
+            <strong>{enquiries.length}</strong>
+          </div>
 
-  useEffect(() => {
-    if (!db) return
-    const base = doc(db, 'bdsRequests', request.id)
-    const asc = (a: { createdAt?: BdsRequest['createdAt'] }, b: { createdAt?: BdsRequest['createdAt'] }) => (toDate(a.createdAt)?.getTime() ?? Date.now()) - (toDate(b.createdAt)?.getTime() ?? Date.now())
-    const a = onSnapshot(collection(base, 'updates'), (s) => setUpdates(s.docs.map((d) => ({ id: d.id, ...d.data() }) as BdsUpdate).sort((x, y) => asc(y, x))), () => undefined)
-    const b = onSnapshot(collection(base, 'messages'), (s) => setMessages(s.docs.map((d) => ({ id: d.id, ...d.data() }) as BdsMessage).sort(asc)), () => undefined)
-    return () => { a(); b() }
-  }, [request.id])
+          <div className="admin-stat">
+            <Clock size={22} />
+            <span>Pending</span>
+            <strong>{pending}</strong>
+          </div>
 
-  async function run(key: string, action: string, payload: Record<string, unknown>, success: string, after?: () => void) {
-    if (!user) return
-    setBusy(key); setError(''); setOk('')
-    try { await bdsApi(user, action, { requestId: request.id, ...payload }); setOk(success); after?.() }
-    catch (e) { setError(e instanceof Error ? e.message : 'Action failed.') } finally { setBusy('') }
-  }
+          <div className="admin-stat">
+            <RefreshCw size={22} />
+            <span>Contacted</span>
+            <strong>{contacted}</strong>
+          </div>
 
-  const setStatus = (status: RequestStatus) => {
-    if (status === 'Rejected' && note.trim().length < 5) return setError('Add a rejection reason (at least 5 characters) in the note box first.')
-    void run('status', 'setStatus', { status, note }, `Status set to ${status}.`, () => setNote(''))
-  }
+          <div className="admin-stat">
+            <CheckCircle2 size={22} />
+            <span>Completed</span>
+            <strong>{completed}</strong>
+          </div>
 
-  const sendReply = (e: FormEvent) => { e.preventDefault(); if (reply.trim()) void run('msg', 'sendMessage', { text: reply }, 'Message sent.', () => setReply('')) }
-
-  return (
-    <div className="bds-panel bds-detail-pane">
-      <div className="bds-between"><h3>{request.title}</h3><span className={statusClass(request.status)}>{request.status}</span></div>
-      <p className="bds-muted">{request.clientName} · {request.clientEmail}{request.phone ? ` · ${request.phone}` : ''}{request.company ? ` · ${request.company}` : ''}</p>
-      <p className="bds-muted">{request.services.map((id) => SERVICES.find((s) => s.id === id)?.title ?? id).join(' · ')}</p>
-      <p>{request.description}</p>
-      <div className="bds-meta"><span>Budget: {request.budget}</span><span>Timeline: {request.timeline}</span><span>Contact via: {request.contactMethod}</span></div>
-
-      {level < 2 && (
-        <p className="bds-muted">Support access: you can post progress updates and message the client. A manager decides approvals, quotes and payments.</p>
-      )}
-
-      {level >= 2 && (<>
-      <h4>Decision</h4>
-      <textarea rows={2} maxLength={500} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Note to client (required when rejecting)" aria-label="Status note" />
-      <div className="bds-row">
-        <button className="button button-primary" disabled={!!busy || request.status === 'Approved'} onClick={() => setStatus('Approved')}>Approve</button>
-        <button className="button bds-ghost bds-danger" disabled={!!busy || request.status === 'Rejected'} onClick={() => setStatus('Rejected')}>Reject</button>
-        <select value={request.status} disabled={!!busy} onChange={(e) => setStatus(e.target.value as RequestStatus)} aria-label="Set status">
-          {STATUSES.filter((s) => s !== 'Cancelled' || request.status === 'Cancelled').map((s) => <option key={s} disabled={s === 'Cancelled'}>{s}</option>)}
-        </select>
-      </div>
-
-      <h4>Assignment</h4>
-      <div className="bds-row">
-        <input value={assignee} onChange={(e) => setAssignee(e.target.value)} maxLength={80} placeholder="Assign to (team member)" aria-label="Assignee" />
-        <button className="button bds-ghost" disabled={!!busy} onClick={() => void run('assign', 'assign', { assignee }, 'Assignment saved.')}>Save</button>
-      </div>
-      </>)}
-
-      <AttachmentList items={request.attachments} />
-
-      {level >= 2 && <AdminQuotePanel request={request} user={user} />}
-
-      <h4>Progress update</h4>
-      <label className="bds-muted">Progress: {progress}%<input type="range" min={0} max={100} step={5} value={progress} onChange={(e) => setProgress(Number(e.target.value))} /></label>
-      <textarea rows={2} maxLength={1000} value={updateText} onChange={(e) => setUpdateText(e.target.value)} placeholder="What has been done? Visible to the client." aria-label="Progress update text" />
-      <button className="button button-primary" disabled={!!busy || updateText.trim().length < 3} onClick={() => void run('upd', 'addUpdate', { text: updateText, progress }, 'Update posted.', () => setUpdateText(''))}>Post update</button>
-
-      <ol className="bds-timeline">{updates.map((u) => <li key={u.id}><small>{fmtDateTime(u.createdAt)}{typeof u.progress === 'number' ? ` · ${u.progress}%` : ''}</small><p>{u.text}</p></li>)}</ol>
-
-      <h4>Conversation</h4>
-      <div className="bds-thread">
-        {messages.length === 0 && <p className="bds-muted">No messages yet.</p>}
-        {messages.map((m) => <div key={m.id} className={`bds-msg ${m.role}`}><small>{m.authorName} · {fmtDateTime(m.createdAt)}</small><p>{m.text}</p></div>)}
-      </div>
-      <form className="bds-compose" onSubmit={sendReply}>
-        <textarea rows={2} maxLength={2000} value={reply} onChange={(e) => setReply(e.target.value)} placeholder="Reply to client…" aria-label="Reply" />
-        <button className="button button-primary" disabled={!!busy || !reply.trim()} type="submit"><Send size={15} aria-hidden="true" />Send</button>
-      </form>
-
-      {busy && <p className="bds-muted"><Loader2 size={14} className="bds-spin" /> Working…</p>}
-      {ok && <p className="bds-ok" role="status">{ok}</p>}
-      {error && <p className="bds-error" role="alert">{error}</p>}
-    </div>
-  )
-}
-
-function ClientsTab({ requests, profiles, records }: { requests: BdsRequest[]; profiles: Profile[]; records: BdsClientRecord[] }) {
-  const { user } = useAuth()
-  const [search, setSearch] = useState('')
-  const [editing, setEditing] = useState<string | null>(null)
-  const [note, setNote] = useState('')
-  const [blocked, setBlocked] = useState(false)
-  const [error, setError] = useState('')
-  const [busy, setBusy] = useState(false)
-
-  const rows = profiles
-    .filter((p) => p.id !== ADMIN_UID && `${p.name} ${p.email}`.toLowerCase().includes(search.toLowerCase()))
-    .map((p) => ({ p, count: requests.filter((r) => r.clientId === p.id).length, rec: records.find((r) => r.id === p.id) }))
-    .sort((a, b) => b.count - a.count)
-
-  async function save(id: string) {
-    if (!user) return
-    setBusy(true); setError('')
-    try { await bdsApi(user, 'saveClient', { clientId: id, note, blocked }); setEditing(null) }
-    catch (e) { setError(e instanceof Error ? e.message : 'Could not save.') } finally { setBusy(false) }
-  }
-
-  return (
-    <div className="bds-panel">
-      <label className="bds-search"><Search size={15} aria-hidden="true" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search clients" aria-label="Search clients" /></label>
-      {error && <p className="bds-error" role="alert">{error}</p>}
-      <div className="bds-table-wrap">
-        <table className="bds-table">
-          <thead><tr><th>Client</th><th>Email</th><th>Requests</th><th>Status</th><th /></tr></thead>
-          <tbody>
-            {rows.map(({ p, count, rec }) => (
-              <tr key={p.id}>
-                <td>{p.name || '—'}</td><td>{p.email || '—'}</td><td>{count}</td>
-                <td>{rec?.blocked ? <span className="bds-status bds-status-rejected">Blocked</span> : 'Active'}</td>
-                <td><button className="text-link bds-linkbtn" onClick={() => { setEditing(p.id); setNote(rec?.note ?? ''); setBlocked(!!rec?.blocked) }}>Manage</button></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {editing && (
-        <div className="bds-edit">
-          <h4>Client note</h4>
-          <textarea rows={3} maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} aria-label="Client note" />
-          <label className="bds-check"><input type="checkbox" checked={blocked} onChange={(e) => setBlocked(e.target.checked)} /> Block new requests from this client</label>
-          <div className="bds-row">
-            <button className="button button-primary" disabled={busy} onClick={() => void save(editing)}>{busy ? 'Saving…' : 'Save'}</button>
-            <button className="button bds-ghost" onClick={() => setEditing(null)}>Close</button>
+          <div className="admin-stat">
+            <Users size={22} />
+            <span>Customers</span>
+            <strong>{customers.length}</strong>
           </div>
         </div>
-      )}
-    </div>
-  )
-}
 
-function ServicesTab({ overrides }: { overrides: BdsServiceOverride[] }) {
-  return (
-    <div className="bds-list">
-      {SERVICES.map((s) => <ServiceRow key={s.id} id={s.id} title={s.title} base={s.tagline} override={overrides.find((o) => o.id === s.id)} />)}
-    </div>
-  )
-}
+        {/* Analytics */}
+        <div className="admin-analytics-grid">
+          <div className="admin-analytics-card">
+            <div className="admin-analytics-heading">
+              <div>
+                <span className="section-kicker">PERFORMANCE</span>
+                <h3>Enquiry overview</h3>
+                <p>Enquiries received over the last six months.</p>
+              </div>
+              <BarChart3 size={24} />
+            </div>
 
-function ServiceRow({ id, title, base, override }: { id: ServiceId; title: string; base: string; override?: BdsServiceOverride }) {
-  const { user } = useAuth()
-  const [active, setActive] = useState(override?.active !== false)
-  const [tagline, setTagline] = useState(override?.tagline ?? '')
-  const [priceNote, setPriceNote] = useState(override?.priceNote ?? '')
-  const [busy, setBusy] = useState(false)
-  const [msg, setMsg] = useState('')
+            <div className="admin-chart">
+              {monthlyData.map((month, index) => (
+                <div className="admin-chart-column" key={`${month.label}-${index}`}>
+                  <strong>{month.count}</strong>
+                  <div className="admin-chart-track">
+                    <div
+                      className="admin-chart-bar"
+                      style={{
+                        height: `${Math.max(
+                          (month.count / maxMonthlyCount) * 100,
+                          month.count > 0 ? 8 : 0,
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <span>{month.label}</span>
+                </div>
+              ))}
+            </div>
+          </div>
 
-  async function save() {
-    if (!user) return
-    setBusy(true); setMsg('')
-    try { await bdsApi(user, 'saveService', { id, active, tagline, priceNote }); setMsg('Saved.') }
-    catch (e) { setMsg(e instanceof Error ? e.message : 'Could not save.') } finally { setBusy(false) }
-  }
+          <div className="admin-analytics-card">
+            <div className="admin-analytics-heading">
+              <div>
+                <span className="section-kicker">BUSINESS RESULTS</span>
+                <h3>Completion rate</h3>
+                <p>Percentage of enquiries marked completed.</p>
+              </div>
+              <Activity size={24} />
+            </div>
 
-  return (
-    <div className="bds-panel">
-      <div className="bds-between"><h4>{title}</h4><label className="bds-check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> Visible</label></div>
-      <input value={tagline} maxLength={160} onChange={(e) => setTagline(e.target.value)} placeholder={base} aria-label={`${title} tagline`} />
-      <input value={priceNote} maxLength={80} onChange={(e) => setPriceNote(e.target.value)} placeholder="Pricing note, e.g. From ₦150,000" aria-label={`${title} pricing note`} />
-      <div className="bds-row"><button className="button button-primary" disabled={busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save'}</button>{msg && <span className="bds-muted" role="status">{msg}</span>}</div>
-    </div>
-  )
-}
+            <div className="admin-completion">
+              <strong>{completionRate}%</strong>
+              <div className="admin-completion-track">
+                <div
+                  className="admin-completion-bar"
+                  style={{ width: `${completionRate}%` }}
+                />
+              </div>
+              <p>{completed} completed out of {enquiries.length} enquiries.</p>
+            </div>
+          </div>
+        </div>
 
-function AnalyticsTab({ requests }: { requests: BdsRequest[] }) {
-  const [range, setRange] = useState<'7' | '30' | '90' | 'all' | 'custom'>('30')
-  const [from, setFrom] = useState('')
-  const [to, setTo] = useState('')
+        {/* Recent activity */}
+        <div className="admin-analytics-card admin-recent-card">
+          <div className="admin-analytics-heading">
+            <div>
+              <span className="section-kicker">LATEST UPDATES</span>
+              <h3>Recent activity</h3>
+              <p>Your five latest customer enquiries.</p>
+            </div>
+            <Activity size={24} />
+          </div>
 
-  const filtered = useMemo(() => {
-    const now = Date.now()
-    return requests.filter((r) => {
-      const t = toDate(r.createdAt)?.getTime()
-      if (t === undefined) return range === 'all'
-      if (range === 'all') return true
-      if (range === 'custom') {
-        return (!from || t >= new Date(from).getTime()) && (!to || t <= new Date(to).getTime() + 86_399_999)
-      }
-      return t >= now - Number(range) * 86_400_000
-    })
-  }, [requests, range, from, to])
+          {recentEnquiries.length === 0 ? (
+            <div className="admin-recent-empty">No recent activity yet.</div>
+          ) : (
+            <div className="admin-recent-list">
+              {recentEnquiries.map((item) => (
+                <div className="admin-recent-item" key={item.id}>
+                  <div className="admin-recent-icon"><Inbox size={17} /></div>
+                  <div className="admin-recent-info">
+                    <strong>{item.name || 'Unnamed customer'}</strong>
+                    <span>{item.email}</span>
+                    {item.phone && <span>{item.phone}</span>}
+                    <small>
+                      {safeDate(item.createdAt)?.toLocaleString() || 'Date unavailable'}
+                    </small>
+                  </div>
+                  <span className={`admin-status ${(item.status || 'Pending').toLowerCase()}`}>
+                    {item.status || 'Pending'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
-  const byStatus = STATUSES.map((s) => ({ label: s, value: filtered.filter((r) => r.status === s).length }))
-  const byService = SERVICES.map((s) => ({ label: s.title.replace('Business ', '').replace(' and ', ' & '), value: filtered.filter((r) => r.services.includes(s.id)).length }))
+        </div>
 
-  const trend = useMemo(() => {
-    const days = new Map<string, number>()
-    for (const r of filtered) {
-      const d = toDate(r.createdAt)
-      if (!d) continue
-      const k = d.toISOString().slice(0, 10)
-      days.set(k, (days.get(k) ?? 0) + 1)
-    }
-    return [...days.entries()].sort().map(([label, value]) => ({ label, value }))
-  }, [filtered])
+        <div className="admin-pane" hidden={adminTab !== 'marketplace'}>
+        {/* Store applications */}
+        <div className="admin-list-heading">
+          <div>
+            <span className="section-kicker">MARKETPLACE MANAGEMENT</span>
+            <h3>Store applications</h3>
+            <p>Review seller applications and manage approved stores.</p>
+          </div>
 
-  const completed = filtered.filter((r) => r.status === 'Completed')
-  const decided = filtered.filter((r) => ['Approved', 'In progress', 'On hold', 'Completed', 'Rejected'].includes(r.status))
-  const approvalRate = decided.length ? Math.round((decided.filter((r) => r.status !== 'Rejected').length / decided.length) * 100) : 0
-  const avgDays = completed.length
-    ? Math.round(completed.reduce((n, r) => n + ((toDate(r.updatedAt)?.getTime() ?? 0) - (toDate(r.createdAt)?.getTime() ?? 0)) / 86_400_000, 0) / completed.length)
-    : 0
-  const clients = new Set(filtered.map((r) => r.clientId)).size
-  const quoted = filtered.reduce((n, r) => n + (r.quote && r.quote.status !== 'Declined' ? r.quote.amount : 0), 0)
-  const acceptedValue = filtered.reduce((n, r) => n + (r.quote?.status === 'Accepted' ? r.quote.amount : 0), 0)
-  const collected = filtered.reduce((n, r) => n + (r.payment?.paid ?? 0), 0)
+          <span>
+            {pendingStores} pending · {stores.length} total
+          </span>
+        </div>
 
-  function download() {
-    const esc = (v: unknown) => {
-      let s = String(v ?? '').replace(/"/g, '""')
-      if (/^[=+\-@]/.test(s)) s = `'${s}` // neutralise spreadsheet formula injection
-      return `"${s}"`
-    }
-    const head = ['Title', 'Client', 'Email', 'Company', 'Services', 'Status', 'Progress %', 'Budget', 'Timeline', 'Assignee', 'Quote (NGN)', 'Quote status', 'Paid (NGN)', 'Created']
-    const lines = filtered.map((r) => [r.title, r.clientName, r.clientEmail, r.company, r.services.join('; '), r.status, r.progress, r.budget, r.timeline, r.assignee, r.quote?.amount ?? '', r.quote?.status ?? '', r.payment?.paid ?? '', toDate(r.createdAt)?.toISOString() ?? ''].map(esc).join(','))
-    const blob = new Blob([[head.map(esc).join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `rex-bds-report-${new Date().toISOString().slice(0, 10)}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
+        {storesLoading ? (
+          <div className="admin-empty">Loading store applications...</div>
+        ) : stores.length === 0 ? (
+          <div className="admin-empty">
+            <Inbox size={30} />
+            <h3>No store applications yet</h3>
+            <p>New seller applications will appear here.</p>
+          </div>
+        ) : (
+          <div className="admin-enquiry-list">
+            {stores.map((store) => {
+              const status = store.status || 'Pending'
 
-  return (
-    <>
-      <div className="bds-toolbar">
-        <select value={range} onChange={(e) => setRange(e.target.value as typeof range)} aria-label="Date range">
-          <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="all">All time</option><option value="custom">Custom</option>
-        </select>
-        {range === 'custom' && (<><input type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" /><input type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" /></>)}
-        <button className="button bds-ghost" onClick={download} disabled={filtered.length === 0}><Download size={15} aria-hidden="true" />Download CSV</button>
+              return (
+                <article className="admin-enquiry" key={store.id}>
+                  <div className="admin-enquiry-top">
+                    <div>
+                      <h3>{store.name || 'Unnamed store'}</h3>
+                      <span>Owner: {store.ownerName || 'Unknown seller'}</span>
+                      <span>Category: {store.category || 'Not specified'}</span>
+                      <span>Store ID: {store.id}</span>
+                    </div>
+
+                    <span className={`admin-status ${status.toLowerCase()}`}>
+                      {status}
+                    </span>
+                  </div>
+
+                  <p className="admin-message">
+                    {store.description || 'No store description provided.'}
+                  </p>
+
+                  <div className="admin-enquiry-bottom">
+                    <small>Applied: {formatDate(store.createdAt)}</small>
+
+                    <div className="admin-report-actions">
+                      <button
+                        type="button"
+                        className="admin-button"
+                        onClick={() => changeStoreStatus(store.id, 'Approved')}
+                        disabled={updating === store.id || status === 'Approved' || status === 'Removed'}
+                      >
+                        <CheckCircle2 size={16} />
+                        Approve
+                      </button>
+
+                      <button
+                        type="button"
+                        className="admin-button"
+                        onClick={() => changeStoreStatus(store.id, 'Rejected')}
+                        disabled={updating === store.id || status === 'Rejected' || status === 'Removed'}
+                      >
+                        <X size={16} />
+                        Reject
+                      </button>
+
+                      <button
+                        type="button"
+                        className="admin-button"
+                        onClick={() => changeStoreStatus(store.id, 'Suspended')}
+                        disabled={updating === store.id || status === 'Suspended' || status === 'Removed'}
+                      >
+                        <ShieldCheck size={16} />
+                        Suspend
+                      </button>
+
+                      <button
+                        type="button"
+                        className="admin-button"
+                        onClick={() => void deleteStore(store)}
+                        disabled={updating === store.id || status === 'Removed'}
+                      >
+                        <Trash2 size={16} />
+                        {status === 'Removed' ? 'Removed' : 'Delete'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {updating === store.id && (
+                    <small>Updating store status...</small>
+                  )}
+                </article>
+              )
+            })}
+          </div>
+        )}
+
+        {/* NEW: Full marketplace administration */}
+        <AdminMarketplaceManagement />
+
+        </div>
+
+        <div className="admin-pane" hidden={adminTab !== 'projects'}>
+        <AdminRequestsPanel />
+
+        </div>
+
+        <div className="admin-pane" hidden={adminTab !== 'enquiries'}>
+        {/* Enquiry management */}
+        <div className="admin-list-heading">
+          <div>
+            <span className="section-kicker">INBOX MANAGEMENT</span>
+            <h3>Customer enquiries</h3>
+            <p>Search messages, reply to customers and update progress.</p>
+          </div>
+          <span>{filteredEnquiries.length} of {enquiries.length} records</span>
+        </div>
+
+        <div className="admin-enquiry-tools">
+          <div className="admin-customer-search">
+            <Search size={19} />
+            <input
+              type="search"
+              placeholder="Search name, email, phone, business or message..."
+              value={enquirySearch}
+              onChange={(event) => setEnquirySearch(event.target.value)}
+              aria-label="Search enquiries"
+            />
+            {enquirySearch && (
+              <button
+                type="button"
+                onClick={() => setEnquirySearch('')}
+                aria-label="Clear enquiry search"
+              >
+                <X size={17} />
+              </button>
+            )}
+          </div>
+
+          <label className="admin-filter">
+            <Filter size={17} />
+            <select
+              value={statusFilter}
+              onChange={(event) => setStatusFilter(event.target.value as FilterStatus)}
+              aria-label="Filter enquiries by status"
+            >
+              <option value="All">All statuses</option>
+              <option value="Pending">Pending</option>
+              <option value="Contacted">Contacted</option>
+              <option value="Completed">Completed</option>
+            </select>
+          </label>
+        </div>
+
+        {loading ? (
+          <div className="admin-empty">Loading enquiries...</div>
+        ) : filteredEnquiries.length === 0 ? (
+          <div className="admin-empty">
+            <Inbox size={30} />
+            <h3>No enquiries found</h3>
+            <p>Try changing your search or status filter.</p>
+          </div>
+        ) : (
+          <div className="admin-enquiry-list">
+            {filteredEnquiries.map((item) => (
+              <article className="admin-enquiry" key={item.id}>
+                <div className="admin-enquiry-top">
+                  <div>
+                    <h3>{item.name || 'Unnamed customer'}</h3>
+                    <a href={`mailto:${item.email}`}>{item.email}</a>
+
+                    {item.phone ? (
+                      <a href={`tel:${item.phone}`} className="admin-customer-phone">
+                        <Phone size={15} />
+                        {item.phone}
+                      </a>
+                    ) : (
+                      <span>Phone number not provided</span>
+                    )}
+
+                    {item.business && <span>Business: {item.business}</span>}
+                    {item.customerType && <span>Customer type: {item.customerType}</span>}
+                    {item.service && <span>Service: {item.service}</span>}
+                    {item.source && <span>Source: {item.source}</span>}
+                  </div>
+
+                  <span className={`admin-status ${(item.status || 'Pending').toLowerCase()}`}>
+                    {item.status || 'Pending'}
+                  </span>
+                </div>
+
+                <p className="admin-message">{item.message}</p>
+
+                {replyingTo === item.id ? (
+                  <div className="admin-reply-box">
+                    <div className="admin-reply-heading">
+                      <strong>Reply to {item.name || 'customer'}</strong>
+                      <button
+                        type="button"
+                        className="admin-button"
+                        onClick={() => {
+                          setReplyingTo('')
+                          setReplyMessage('')
+                        }}
+                        disabled={sendingReply}
+                        aria-label="Close reply"
+                      >
+                        <X size={16} />
+                      </button>
+                    </div>
+
+                    <p>To: {item.email}</p>
+
+                    <textarea
+                      value={replyMessage}
+                      onChange={(event) => setReplyMessage(event.target.value)}
+                      placeholder="Write your response to this customer..."
+                      rows={5}
+                      disabled={sendingReply}
+                    />
+
+                    <button
+                      type="button"
+                      className="admin-button"
+                      onClick={() => sendCustomerReply(item)}
+                      disabled={sendingReply || !replyMessage.trim()}
+                    >
+                      <Send size={16} />
+                      {sendingReply ? 'Sending reply...' : 'Send email reply'}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="admin-button"
+                    onClick={() => {
+                      setReplyingTo(item.id)
+                      setReplyMessage('')
+                      setError('')
+                      setSuccess('')
+                    }}
+                    disabled={!item.email}
+                  >
+                    <Mail size={16} />
+                    Reply to customer
+                  </button>
+                )}
+
+                <div className="admin-enquiry-bottom">
+                  <small>
+                    {safeDate(item.createdAt)?.toLocaleString() || 'Date unavailable'}
+                  </small>
+
+                  <label>
+                    Status
+                    <select
+                      value={item.status || 'Pending'}
+                      disabled={updating === item.id}
+                      onChange={(event) =>
+                        changeStatus(item.id, event.target.value as EnquiryStatus)
+                      }
+                    >
+                      <option value="Pending">Pending</option>
+                      <option value="Contacted">Contacted</option>
+                      <option value="Completed">Completed</option>
+                    </select>
+                    {updating === item.id && <small>Saving...</small>}
+                  </label>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+        </div>
+
+        <div className="admin-pane" hidden={adminTab !== 'customers'}>
+        {/* Customer directory */}
+        <div className="admin-list-heading">
+          <div>
+            <span className="section-kicker">CUSTOMER DIRECTORY</span>
+            <h3>Registered customers</h3>
+            <p>View and search customer accounts registered with Rex Groups.</p>
+          </div>
+          <span>{customers.length} customers</span>
+        </div>
+
+        <div className="admin-customer-search">
+          <Search size={19} />
+          <input
+            type="search"
+            placeholder="Search by customer name, email or ID..."
+            value={customerSearch}
+            onChange={(event) => setCustomerSearch(event.target.value)}
+            aria-label="Search customers"
+          />
+          {customerSearch && (
+            <button
+              type="button"
+              onClick={() => setCustomerSearch('')}
+              aria-label="Clear customer search"
+            >
+              <X size={17} />
+            </button>
+          )}
+        </div>
+
+        {customersLoading ? (
+          <div className="admin-empty">Loading customer profiles...</div>
+        ) : filteredCustomers.length === 0 ? (
+          <div className="admin-empty">
+            <Users size={30} />
+            <h3>No customers found</h3>
+            <p>{customerSearch ? 'Try another search term.' : 'Registered customers will appear here.'}</p>
+          </div>
+        ) : (
+          <div className="admin-customer-list">
+            {filteredCustomers.map((customer) => (
+              <article className="admin-customer" key={customer.id}>
+                <div className="admin-customer-profile">
+                  {customer.photoURL ? (
+                    <img loading="lazy" decoding="async"
+                      src={customer.photoURL}
+                      alt=""
+                      className="admin-customer-avatar"
+                      referrerPolicy="no-referrer"
+                    />
+                  ) : (
+                    <div className="admin-customer-avatar admin-customer-initial">
+                      {(customer.name || customer.email || 'C').charAt(0).toUpperCase()}
+                    </div>
+                  )}
+
+                  <div className="admin-customer-info">
+                    <h3>{customer.name || 'Unnamed customer'}</h3>
+                    <a href={`mailto:${customer.email || ''}`}>
+                      <Mail size={14} />
+                      {customer.email || 'No email available'}
+                    </a>
+                    <span>
+                      {customer.provider === 'google.com'
+                        ? 'Google account'
+                        : customer.provider === 'password'
+                          ? 'Email and password'
+                          : customer.provider || 'Unknown provider'}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="admin-customer-dates">
+                  <span><Calendar size={14} /> Joined: {formatDate(customer.createdAt)}</span>
+                  <small>Last sign-in: {formatDate(customer.lastSignInAt)}</small>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+
+        {/* Review moderation */}
+        <div className="admin-list-heading">
+          <div>
+            <span className="section-kicker">REVIEW MODERATION</span>
+            <h3>Customer reviews</h3>
+            <p>Approve reviews and publish official Rex Groups replies.</p>
+          </div>
+          <span>{pendingReviews} pending · {reviews.length} total</span>
+        </div>
+
+        <div className="admin-enquiry-tools">
+          <label className="admin-filter">
+            <Filter size={17} />
+            <select
+              value={reviewFilter}
+              onChange={(event) => setReviewFilter(event.target.value as ReviewStatus | 'All')}
+              aria-label="Filter reviews by status"
+            >
+              <option value="All">All reviews</option>
+              <option value="Pending">Pending</option>
+              <option value="Approved">Approved</option>
+              <option value="Rejected">Rejected</option>
+            </select>
+          </label>
+        </div>
+
+        {reviewsLoading ? (
+          <div className="admin-empty">Loading reviews...</div>
+        ) : filteredReviews.length === 0 ? (
+          <div className="admin-empty">
+            <Star size={30} />
+            <h3>No reviews found</h3>
+            <p>Customer reviews will appear here for approval.</p>
+          </div>
+        ) : (
+          <div className="admin-enquiry-list">
+            {filteredReviews.map((review) => {
+              const status = review.status || 'Pending'
+              const isEditingReply = replyingToReview === review.id
+
+              return (
+                <article className="admin-enquiry" key={review.id}>
+                  <div className="admin-enquiry-top">
+                    <div>
+                      <h3>{review.name || 'Customer'}</h3>
+                      {(reviewEmails[review.id] || review.email) ? (
+                        <a
+                          href={`mailto:${reviewEmails[review.id] || review.email}`}
+                        >
+                          {reviewEmails[review.id] || review.email}
+                        </a>
+                      ) : (
+                        <span>No email on file</span>
+                      )}
+                      <span>Rating: {review.rating} / 5</span>
+                    </div>
+                    <span className={`admin-status ${status.toLowerCase()}`}>
+                      {status}
+                    </span>
+                  </div>
+
+                  <p className="admin-message">{review.comment}</p>
+
+                  {review.adminReply && (
+                    <div className="admin-company-reply">
+                      <strong><MessageSquare size={16} /> Rex Groups response</strong>
+                      <p>{review.adminReply}</p>
+                      <small>
+                        {safeDate(review.adminReplyAt)?.toLocaleString() || 'Published reply'}
+                      </small>
+                    </div>
+                  )}
+
+                  {status === 'Approved' && (
+                    <div className="admin-review-reply-area">
+                      {isEditingReply ? (
+                        <div className="admin-reply-box">
+                          <div className="admin-reply-heading">
+                            <strong>
+                              {review.adminReply ? 'Edit company reply' : 'Write company reply'}
+                            </strong>
+                            <button
+                              type="button"
+                              className="admin-button"
+                              onClick={() => {
+                                setReplyingToReview('')
+                                setReviewReplyMessage('')
+                              }}
+                              disabled={savingReviewReply}
+                              aria-label="Close reply editor"
+                            >
+                              <X size={16} />
+                            </button>
+                          </div>
+
+                          <textarea
+                            value={reviewReplyMessage}
+                            onChange={(event) => setReviewReplyMessage(event.target.value)}
+                            placeholder="Write an official response from Rex Groups..."
+                            rows={4}
+                            maxLength={1000}
+                            disabled={savingReviewReply}
+                          />
+
+                          <small>{reviewReplyMessage.length}/1000 characters</small>
+
+                          <button
+                            type="button"
+                            className="admin-button"
+                            onClick={() => saveReviewReply(review)}
+                            disabled={savingReviewReply || !reviewReplyMessage.trim()}
+                          >
+                            <Send size={16} />
+                            {savingReviewReply ? 'Publishing...' : 'Publish Reply'}
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="admin-report-actions">
+                          <button
+                            type="button"
+                            className="admin-button"
+                            onClick={() => {
+                              setReplyingToReview(review.id)
+                              setReviewReplyMessage(review.adminReply || '')
+                              setError('')
+                              setSuccess('')
+                            }}
+                          >
+                            {review.adminReply ? <Edit3 size={16} /> : <MessageSquare size={16} />}
+                            {review.adminReply ? 'Edit company reply' : 'Write company reply'}
+                          </button>
+
+                          {review.adminReply && (
+                            <button
+                              type="button"
+                              className="admin-button"
+                              onClick={() => removeReviewReply(review.id)}
+                              disabled={updating === review.id}
+                            >
+                              <Trash2 size={16} />
+                              Remove reply
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <div className="admin-enquiry-bottom">
+                    <small>
+                      {safeDate(review.createdAt)?.toLocaleString() || 'Date unavailable'}
+                    </small>
+
+                    <div className="admin-report-actions">
+                      <button
+                        type="button"
+                        className="admin-button"
+                        onClick={() => changeReviewStatus(review.id, 'Approved')}
+                        disabled={updating === review.id || status === 'Approved'}
+                      >
+                        <CheckCircle2 size={16} />
+                        Approve
+                      </button>
+
+                      <button
+                        type="button"
+                        className="admin-button"
+                        onClick={() => changeReviewStatus(review.id, 'Rejected')}
+                        disabled={updating === review.id || status === 'Rejected'}
+                      >
+                        <X size={16} />
+                        Reject
+                      </button>
+
+                      <button
+                        type="button"
+                        className="admin-button"
+                        onClick={() => removeReview(review.id)}
+                        disabled={updating === review.id}
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              )
+            })}
+          </div>
+        )}
+
+        </div>
+
+        <div className="admin-pane" hidden={adminTab !== 'settings'}>
+        <AdminShowcase />
+
+        <GoLiveChecklist />
+
+        </div>
+
       </div>
-      <div className="bds-stats">
-        <div><span>Requests</span><strong>{filtered.length}</strong></div>
-        <div><span>Clients</span><strong>{clients}</strong></div>
-        <div><span>Completed</span><strong>{completed.length}</strong></div>
-        <div><span>Approval rate</span><strong>{approvalRate}%</strong></div>
-        <div><span>Avg. days to complete</span><strong>{avgDays}</strong></div>
-        <div><span>Quoted</span><strong>{naira(quoted)}</strong></div>
-        <div><span>Accepted</span><strong>{naira(acceptedValue)}</strong></div>
-        <div><span>Collected</span><strong>{naira(collected)}</strong></div>
-      </div>
-      <div className="bds-grid2">
-        <div className="bds-panel"><h4>Requests over time</h4><LineChart data={trend} /></div>
-        <div className="bds-panel"><h4>By status</h4><BarChart data={byStatus} /><BarLegend data={byStatus} /></div>
-        <div className="bds-panel"><h4>Service demand</h4><BarChart data={byService} /><BarLegend data={byService} /></div>
-      </div>
-    </>
+    </section>
   )
 }
