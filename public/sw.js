@@ -8,7 +8,7 @@
  *   so logins, carts, orders and Paystack always go straight to the network.
  * Bump VERSION to force every device to refresh its saved files. */
 
-const VERSION = 'v4'
+const VERSION = 'v5'
 const SHELL = `rex-shell-${VERSION}`
 const ASSETS = `rex-assets-${VERSION}`
 const PAGES = `rex-pages-${VERSION}`
@@ -123,7 +123,7 @@ self.addEventListener('fetch', (event) => {
   const sameOrigin = url.origin === self.location.origin
 
   // Never handle sign-in, API calls or payment pages.
-  if (sameOrigin && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__/'))) return
+  if (sameOrigin && (url.pathname.startsWith('/api/') || url.pathname.startsWith('/__/') || url.pathname.startsWith('/_vercel/'))) return
   if (url.hostname.endsWith('paystack.co') || url.hostname.endsWith('paystack.com')) return
 
   // Page loads (links, refreshes, the installed app opening).
