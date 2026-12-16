@@ -26,6 +26,9 @@ const MarketplaceCart = lazy(() => import('./MarketplaceCart'))
 const MarketplaceStore = lazy(() => import('./MarketplaceStore'))
 const MarketplaceCheckout = lazy(() => import('./MarketplaceCheckout'))
 const MarketplaceOrders = lazy(() => import('./MarketplaceOrders'))
+const PrivacyPolicy = lazy(() => import('./LegalPages').then((m) => ({ default: m.PrivacyPolicy })))
+const TermsOfService = lazy(() => import('./LegalPages').then((m) => ({ default: m.TermsOfService })))
+const RefundPolicy = lazy(() => import('./LegalPages').then((m) => ({ default: m.RefundPolicy })))
 
 function PageLoading() {
   return (
@@ -190,6 +193,9 @@ export default function App() {
               path="/business-digital-solutions/admin"
               element={<AdminBdsDashboard />}
             />
+            <Route path="/privacy" element={<PrivacyPolicy />} />
+            <Route path="/terms" element={<TermsOfService />} />
+            <Route path="/refunds" element={<RefundPolicy />} />
             <Route path="*" element={<NotFound />} />
           </Route>
 
