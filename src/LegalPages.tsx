@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { EMAIL, PHONE_DISPLAY } from './siteConfig'
 
 const UPDATED = 'December 16, 2026'
-const SITE = 'rex-groups.vercel.app'
+const SITE = 'therexgroups.com'
 
 type Block = { heading: string; paragraphs?: string[]; items?: string[] }
 
