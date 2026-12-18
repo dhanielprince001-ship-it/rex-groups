@@ -530,7 +530,7 @@ function createOrdersHandler() {
       console.error('Email failed:', error)
     }
   }
-  const SITE = process.env.APP_BASE_URL || 'https://rex-groups.vercel.app'
+  const SITE = process.env.APP_BASE_URL || 'https://therexgroups.com'
 
   // ---------- DISPUTE CONVERSATION (buyer, seller and admin) ----------
   type DisputeDb = ReturnType<typeof getFirestore>
