@@ -8,7 +8,7 @@ export function MarketplaceMock() {
         <i />
         <i />
         <i />
-        <em>rex-groups.vercel.app</em>
+        <em>therexgroups.com</em>
       </div>
 
       <div className="mini-site">
