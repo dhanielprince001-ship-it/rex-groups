@@ -6,4 +6,4 @@ Disallow: /marketplace/cart
 Disallow: /marketplace/checkout
 Disallow: /marketplace/orders
 
-Sitemap: https://rex-groups.vercel.app/sitemap.xml
+Sitemap: https://therexgroups.com/sitemap.xml
