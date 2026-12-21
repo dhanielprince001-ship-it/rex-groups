@@ -5,7 +5,7 @@ import { ArrowLeft, ArrowUpRight, Check, ChevronDown, Mail, MessageCircle, Phone
 
 import { db } from './firebase'
 import { useAuth } from './AuthPanel'
-import { EMAIL, PHONE_DISPLAY, WHATSAPP } from './siteConfig'
+import { EMAIL, PHONE, PHONE_DISPLAY, WHATSAPP } from './siteConfig'
 import { BENEFITS, FAQS, PROCESS, SERVICES } from './bds/catalog'
 import ServiceRequestForm from './bds/ServiceRequestForm'
 import { type BdsServiceOverride, type ServiceId } from './bds/types'
@@ -161,7 +161,7 @@ export default function BusinessDigitalSolutionsPage() {
         <div className="bds-row bds-center-row">
           <a className="button button-primary" href={whatsappHref} target="_blank" rel="noreferrer"><MessageCircle size={16} aria-hidden="true" />WhatsApp us</a>
           <a className="button bds-ghost" href={`mailto:${EMAIL}?subject=${encodeURIComponent('Business Digital Solutions consultation')}`}><Mail size={16} aria-hidden="true" />Email</a>
-          <a className="button bds-ghost" href={`tel:+${WHATSAPP}`}><Phone size={16} aria-hidden="true" />{PHONE_DISPLAY}</a>
+          <a className="button bds-ghost" href={`tel:+${PHONE}`}><Phone size={16} aria-hidden="true" />{PHONE_DISPLAY}</a>
         </div>
       </section>
 
