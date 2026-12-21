@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { EMAIL, PHONE_DISPLAY } from './siteConfig'
+import { EMAIL, PHONE_DISPLAY, WHATSAPP_DISPLAY } from './siteConfig'
 
 const UPDATED = 'December 16, 2026'
 const SITE = 'therexgroups.com'
@@ -52,7 +52,7 @@ function LegalLayout({
 const contactBlock: Block = {
   heading: 'Contact us',
   paragraphs: [
-    `Questions about this page? Email ${EMAIL} or call or WhatsApp ${PHONE_DISPLAY}.`,
+    `Questions about this page? Email ${EMAIL}, call ${PHONE_DISPLAY}, or WhatsApp ${WHATSAPP_DISPLAY}.`,
   ],
 }
 
