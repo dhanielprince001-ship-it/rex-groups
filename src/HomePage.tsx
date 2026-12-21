@@ -24,6 +24,8 @@ import Reviews from './Reviews'
 import {
   EMAIL,
   WHATSAPP,
+  WHATSAPP_DISPLAY,
+  PHONE,
   PHONE_DISPLAY,
   EMAILJS_SERVICE_ID,
   EMAILJS_TEMPLATE_ID,
@@ -750,7 +752,12 @@ export default function HomePage() {
                   rel="noreferrer"
                 >
                   <Phone size={17} aria-hidden="true" />
-                  {PHONE_DISPLAY} (WhatsApp)
+                  {WHATSAPP_DISPLAY} (WhatsApp)
+                </a>
+
+                <a href={`tel:+${PHONE}`}>
+                  <Phone size={17} aria-hidden="true" />
+                  {PHONE_DISPLAY} (Call)
                 </a>
 
                 <span>
