@@ -756,7 +756,7 @@ export default function AdminDashboard() {
               to_name: item.name || 'Customer',
               subject: 'Response to your enquiry — Rex Groups',
               message,
-              reply_to: 'rexgroups.uk@gmail.com',
+              reply_to: 'hello@therexgroups.com',
               business: item.business || 'General enquiry',
             },
           }),
