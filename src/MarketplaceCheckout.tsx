@@ -399,9 +399,9 @@ export default function MarketplaceCheckout() {
             Current status: <strong>Awaiting Payment</strong>
           </p>
           <p>
-            Your order is saved. Online payment is currently being prepared
-            and will become available once the administrator configures
-            Paystack.
+            Your order is saved. Tap “Pay securely with Paystack” below to
+            finish your payment. You can also pay later from “Track my
+            order”. Your seller is paid only after you confirm delivery.
           </p>
 
           {paymentError && (
