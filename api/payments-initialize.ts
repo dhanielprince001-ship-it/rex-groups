@@ -34,7 +34,7 @@ export default async function handler(
 
   if (!secret) {
     return res.status(503).json({
-      error: 'Online payments are not enabled yet. Your order can remain pending until Paystack is configured.',
+      error: 'Online payment is temporarily unavailable. Your order is saved, so please try again shortly or contact us on WhatsApp.',
     })
   }
 
