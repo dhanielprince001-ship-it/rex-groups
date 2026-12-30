@@ -67,6 +67,40 @@ function readDeliveryZones(value: unknown): DeliveryZone[] {
   return zones
 }
 
+async function sendMail(to: string, subject: string, text: string) {
+  const key = process.env.RESEND_API_KEY
+  const from = process.env.BDS_NOTIFY_FROM
+
+  if (!key || !from || !to) return
+
+  try {
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from, to: [to], subject, text }),
+    })
+  } catch (error) {
+    console.error('Email failed:', error)
+  }
+}
+
+// Emails a seller about activity on their store. Never throws.
+async function notifySeller(sellerId: unknown, subject: string, text: string) {
+  if (!sellerId) return
+
+  try {
+    const seller = await getAuth().getUser(String(sellerId))
+    const site = process.env.APP_BASE_URL || 'https://therexgroups.com'
+
+    await sendMail(seller.email || '', subject, `${text}\n\nSeller dashboard: ${site}/marketplace/seller`)
+  } catch (error) {
+    console.error('Seller notification failed:', error)
+  }
+}
+
 function validText(value: unknown, maxLength: number) {
   return (
     typeof value === 'string' &&
@@ -738,6 +772,16 @@ export default async function handler(
         tx.set(ref, ref.path === orderRef.path ? { ...data, stockReserved: reservedProducts } : data)
       }
     })
+
+    await Promise.all(
+      Array.from(sellerGroups.values()).map((group) =>
+        notifySeller(
+          group.sellerId,
+          'New order, waiting for payment',
+          `A buyer placed an order:\n${group.items.map((item) => `- ${item.quantity} x ${item.name}`).join('\n')}\n\nDo not send anything yet. We will email you when it is paid.`,
+        ),
+      ),
+    )
 
     return res.status(201).json({
       success: true,
