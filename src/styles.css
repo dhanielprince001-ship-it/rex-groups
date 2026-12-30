@@ -5241,10 +5241,10 @@ html[data-theme=dark] .rex-marketplace {
   padding: 18px 26px !important;
   margin-top: 24px !important;
 
-  background: #8FAE4D !important;
-  color: #ffffff !important;
+  background: var(--rm-accent, #b7e84b) !important;
+  color: #17220d !important;
 
-  border: 1px solid #8FAE4D !important;
+  border: 1px solid var(--rm-accent, #b7e84b) !important;
   border-radius: 14px !important;
 
   font-family: inherit !important;
@@ -5255,16 +5255,16 @@ html[data-theme=dark] .rex-marketplace {
   text-decoration: none !important;
   text-align: center !important;
 
-  box-shadow: 0 7px 18px rgba(91, 119, 47, 0.15) !important;
+  box-shadow: 0 7px 18px rgba(100, 139, 22, 0.15) !important;
   transition: all 0.25s ease !important;
 }
 
 /* Hover */
 .rex-cart-checkout:hover {
-  background: #78983B !important;
-  border-color: #78983B !important;
-  color: #ffffff !important;
-  box-shadow: 0 10px 22px rgba(91, 119, 47, 0.22) !important;
+  background: #a6d93a !important;
+  border-color: #a6d93a !important;
+  color: #17220d !important;
+  box-shadow: 0 10px 22px rgba(100, 139, 22, 0.22) !important;
   transform: translateY(-2px);
 }
 
@@ -5315,7 +5315,7 @@ html[data-theme=dark] .rex-marketplace {
 /* Keyboard accessibility */
 .rex-cart-checkout:focus-visible,
 .rex-checkout-submit:focus-visible {
-  outline: 3px solid rgba(143, 174, 77, 0.35) !important;
+  outline: 3px solid rgba(183, 232, 75, 0.45) !important;
   outline-offset: 4px !important;
 }
 
