@@ -29,6 +29,20 @@ async function sendMail(to: string, subject: string, text: string) {
 }
 const SITE = process.env.APP_BASE_URL || 'https://therexgroups.com'
 
+// Emails a seller about activity on their store. Never throws.
+async function notifySeller(sellerId: unknown, subject: string, text: string) {
+  if (!sellerId) return
+
+  try {
+    const seller = await getAuth().getUser(String(sellerId))
+    const site = process.env.APP_BASE_URL || 'https://therexgroups.com'
+
+    await sendMail(seller.email || '', subject, `${text}\n\nSeller dashboard: ${site}/marketplace/seller`)
+  } catch (error) {
+    console.error('Seller notification failed:', error)
+  }
+}
+
 function appInstance() {
   if (getApps().length) return getApps()[0]
 
@@ -203,6 +217,8 @@ export default async function handler(
           payoutError: FieldValue.delete(),
           updatedAt: FieldValue.serverTimestamp(),
         })
+
+        await notifySeller(doc.data().sellerId, 'You have been paid', 'Your payout for an order has been sent to your bank account.')
       } else {
         // Failed, or paid then sent back: it needs a person to look at it.
         await doc.ref.update({
