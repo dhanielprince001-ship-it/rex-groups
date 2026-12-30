@@ -30,6 +30,40 @@ import type {
 // Each endpoint keeps its own helpers inside its own scope, so nothing collides.
 
 // ---------- delivery ----------
+async function sendSellerMail(to: string, subject: string, text: string) {
+  const key = process.env.RESEND_API_KEY
+  const from = process.env.BDS_NOTIFY_FROM
+
+  if (!key || !from || !to) return
+
+  try {
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${key}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ from, to: [to], subject, text }),
+    })
+  } catch (error) {
+    console.error('Email failed:', error)
+  }
+}
+
+// Emails a seller about activity on their store. Never throws.
+async function notifySeller(sellerId: unknown, subject: string, text: string) {
+  if (!sellerId) return
+
+  try {
+    const seller = await getAuth().getUser(String(sellerId))
+    const site = process.env.APP_BASE_URL || 'https://therexgroups.com'
+
+    await sendSellerMail(seller.email || '', subject, `${text}\n\nSeller dashboard: ${site}/marketplace/seller`)
+  } catch (error) {
+    console.error('Seller notification failed:', error)
+  }
+}
+
 function createDeliveryHandler() {
   const MAX_ZONES = 40
   const MAX_FEE = 1_000_000
@@ -399,6 +433,12 @@ function createEnquiriesHandler() {
           reply: '',
           createdAt: FieldValue.serverTimestamp(),
         })
+
+        await notifySeller(
+          storeId,
+          'New enquiry from a buyer',
+          `${productName ? `About: ${productName}\n\n` : ''}${message.trim()}`,
+        )
 
         return res.status(201).json({
           success: true,
@@ -869,6 +909,8 @@ function createOrdersHandler() {
           }
         },
       )
+
+      await notifySeller(uid, `Order updated: ${newStatus}`, `You marked an order as ${newStatus}.`)
 
       // Tell the buyer about shipping / delivery (best effort).
       if (newStatus === 'Processing' || newStatus === 'Shipped' || newStatus === 'Delivered') {
