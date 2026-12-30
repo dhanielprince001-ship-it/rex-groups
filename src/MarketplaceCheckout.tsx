@@ -74,6 +74,21 @@ export default function MarketplaceCheckout() {
   }, [items])
 
   const storeKey = cartStores.map((store) => store.id).join('|')
+  const productKey = items.map((item) => item.id).join('|')
+
+  // Read from the products themselves, so older saved carts work too.
+  const [digitalIds, setDigitalIds] = useState<string[]>([])
+
+  const digitalStores = new Set(
+    cartStores
+      .filter((store) =>
+        items
+          .filter((item) => item.storeId === store.id)
+          .every((item) => digitalIds.includes(item.id)),
+      )
+      .map((store) => store.id),
+  )
+  const physicalStores = cartStores.filter((store) => !digitalStores.has(store.id))
 
   useEffect(() => {
     let active = true
@@ -87,6 +102,17 @@ export default function MarketplaceCheckout() {
       setZonesLoading(true)
 
       const database = db
+
+      const digital = await Promise.all(
+        productKey.split('|').map(async (id) => {
+          try {
+            const snapshot = await getDoc(doc(database, 'products', id))
+            return snapshot.data()?.isDigital === true ? id : ''
+          } catch {
+            return ''
+          }
+        }),
+      )
 
       const entries = await Promise.all(
         storeKey.split('|').map(async (id) => {
@@ -105,6 +131,7 @@ export default function MarketplaceCheckout() {
 
       if (!active) return
 
+      setDigitalIds(digital.filter(Boolean))
       setZonesByStore(Object.fromEntries(entries))
       setZonesLoading(false)
     }
@@ -114,7 +141,7 @@ export default function MarketplaceCheckout() {
     return () => {
       active = false
     }
-  }, [storeKey])
+  }, [storeKey, productKey])
 
   // Pre-select the location that matches the delivery address.
   useEffect(() => {
@@ -131,7 +158,7 @@ export default function MarketplaceCheckout() {
     })
   }, [zonesByStore, city, state])
 
-  const deliveryTotal = cartStores.reduce((sum, store) => {
+  const deliveryTotal = physicalStores.reduce((sum, store) => {
     const zones = zonesByStore[store.id] || []
     const zone = zones.find((entry) => entry.id === choices[store.id])
 
@@ -212,7 +239,7 @@ export default function MarketplaceCheckout() {
       return
     }
 
-    for (const store of cartStores) {
+    for (const store of physicalStores) {
       const zones = zonesByStore[store.id] || []
 
       if (zones.length > 0 && !choices[store.id]) {
@@ -229,7 +256,7 @@ export default function MarketplaceCheckout() {
 
       const deliveryChoices: Record<string, string> = {}
 
-      for (const store of cartStores) {
+      for (const store of physicalStores) {
         if ((zonesByStore[store.id] || []).length > 0) {
           deliveryChoices[store.id] = choices[store.id]
         }
@@ -585,6 +612,16 @@ export default function MarketplaceCheckout() {
               </p>
             ) : (
               cartStores.map((store) => {
+                if (digitalStores.has(store.id)) {
+                  return (
+                    <p className="rex-checkout-delivery-note" key={store.id}>
+                      <strong>{store.name}</strong>: digital products, so there is
+                      no delivery fee. The seller will send them to you after
+                      payment.
+                    </p>
+                  )
+                }
+
                 const zones = zonesByStore[store.id] || []
 
                 if (zones.length === 0) {
@@ -714,7 +751,7 @@ export default function MarketplaceCheckout() {
               </div>
             )}
 
-            {cartStores.map((store) => {
+            {physicalStores.map((store) => {
               const zones = zonesByStore[store.id] || []
               const zone = zones.find((entry) => entry.id === choices[store.id])
 
