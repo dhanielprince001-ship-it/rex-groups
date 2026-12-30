@@ -82,6 +82,7 @@ type ProductData = {
   imageUrl: string
   publicId: string
   stock?: number
+  isDigital?: boolean
   images?: string[]
   imagePublicIds?: string[]
   status: ProductStatus
@@ -104,6 +105,7 @@ type SellerOrder = {
     lineTotal?: number
     quantity: number
     imageUrl?: string
+    isDigital?: boolean
   }[]
   subtotal: number
   deliveryFee?: number
@@ -274,6 +276,7 @@ export default function Marketplace() {
   const [productImage, setProductImage] = useState<File | null>(null)
   // Stock: blank means "not tracked" (always available).
   const [productStock, setProductStock] = useState('')
+  const [productIsDigital, setProductIsDigital] = useState(false)
   const [initialStock, setInitialStock] = useState('')
   // Extra gallery photos: ones already saved, and new ones picked now.
   const [keptGallery, setKeptGallery] = useState<{ url: string; publicId: string }[]>([])
@@ -496,7 +499,9 @@ export default function Marketplace() {
     const trackingNumber = trackingInputs[order.id] || ''
     const shippingCarrier = carrierInputs[order.id] || ''
 
-    if (status === 'Shipped' && !trackingNumber.trim()) {
+    const digitalOrder = order.items?.every((item) => item.isDigital)
+
+    if (status === 'Shipped' && !digitalOrder && !trackingNumber.trim()) {
       setOrderNotice({ id: order.id, ok: false, text: 'Enter a tracking number before shipping this order.' })
       return
     }
@@ -554,6 +559,7 @@ export default function Marketplace() {
     setProductPrice('')
     setProductCategory('Fashion')
     setProductImage(null)
+    setProductIsDigital(false)
     setProductStock('')
     setInitialStock('')
     setKeptGallery([])
@@ -870,7 +876,7 @@ export default function Marketplace() {
 
       const productData: Record<
         string,
-        FieldValue | string | number | string[] | undefined
+        FieldValue | string | number | boolean | string[] | undefined
       > = {
         ownerId: user.uid,
         storeId: user.uid,
@@ -878,6 +884,7 @@ export default function Marketplace() {
         description: productDescription.trim(),
         price,
         category: productCategory,
+        isDigital: productIsDigital,
         imageUrl,
         publicId,
         images: gallery.map((item) => item.url),
@@ -936,6 +943,7 @@ export default function Marketplace() {
     setProductPrice(String(product.price))
     setProductCategory(product.category)
     setProductImage(null)
+    setProductIsDigital(product.isDigital === true)
     setProductStock(typeof product.stock === 'number' ? String(product.stock) : '')
     setInitialStock(typeof product.stock === 'number' ? String(product.stock) : '')
     setKeptGallery(
@@ -1632,7 +1640,26 @@ export default function Marketplace() {
                           </button>
                         )}
 
-                        {order.status === 'Processing' && (
+                        {order.status === 'Processing' &&
+                          order.items?.every((item) => item.isDigital) && (
+                            <>
+                              <p>
+                                Send the digital product to{' '}
+                                {order.customerEmail}, then mark it as sent.
+                              </p>
+                              <button
+                                type="button"
+                                className="marketplace-button"
+                                onClick={() => void updateSellerOrder(order, 'Shipped')}
+                                disabled={updatingOrder === order.id}
+                              >
+                                {updatingOrder === order.id ? 'Updating...' : 'Mark as Sent'}
+                              </button>
+                            </>
+                          )}
+
+                        {order.status === 'Processing' &&
+                          !order.items?.every((item) => item.isDigital) && (
                           <>
                             <label>
                               Tracking Number
@@ -1763,6 +1790,7 @@ export default function Marketplace() {
                   setProductPrice('')
                   setProductCategory('Fashion')
                   setProductImage(null)
+                  setProductIsDigital(false)
                   setError('')
                   setMessage('')
                 }}
@@ -1875,6 +1903,18 @@ export default function Marketplace() {
                   <p>Leave empty to keep the existing image.</p>
                 )}
               </div>
+
+              <label htmlFor="product-digital">
+                <input
+                  id="product-digital"
+                  type="checkbox"
+                  checked={productIsDigital}
+                  onChange={(e) => setProductIsDigital(e.target.checked)}
+                  disabled={savingProduct}
+                  style={{ width: 'auto', marginRight: 8 }}
+                />
+                Digital product (no delivery fee; you send it to the buyer)
+              </label>
 
               <label htmlFor="product-stock">Stock (how many you have)</label>
 
