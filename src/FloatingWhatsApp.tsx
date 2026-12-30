@@ -3,9 +3,7 @@ import { WHATSAPP } from './siteConfig'
 
 // A small floating button so visitors can chat with Rex Groups from any page.
 export default function FloatingWhatsApp() {
-  const href = `https://wa.me/${WHATSAPP}?text=${encodeURIComponent(
-    'Hello Rex Groups, I would like to make an enquiry.',
-  )}`
+  const href = `https://wa.me/${WHATSAPP}`
 
   return (
     <a
