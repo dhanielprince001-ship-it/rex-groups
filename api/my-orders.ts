@@ -114,6 +114,20 @@ async function sendMail(to: string, subject: string, text: string) {
 }
 const SITE = process.env.APP_BASE_URL || 'https://therexgroups.com'
 
+// Emails a seller about activity on their store. Never throws.
+async function notifySeller(sellerId: unknown, subject: string, text: string) {
+  if (!sellerId) return
+
+  try {
+    const seller = await getAuth().getUser(String(sellerId))
+    const site = process.env.APP_BASE_URL || 'https://therexgroups.com'
+
+    await sendMail(seller.email || '', subject, `${text}\n\nSeller dashboard: ${site}/marketplace/seller`)
+  } catch (error) {
+    console.error('Seller notification failed:', error)
+  }
+}
+
 // ---------- DISPUTE CONVERSATION (buyer, seller and admin) ----------
 type DisputeDb = ReturnType<typeof getFirestore>
 type DisputeRole = 'buyer' | 'seller' | 'admin'
@@ -318,6 +332,8 @@ export default async function handler(
 
         const orderRef = database.collection('orders').doc(orderId)
 
+        const cancelledSellers: unknown[] = []
+
         const cancelled = await database.runTransaction(async (tx) => {
           const snap = await tx.get(orderRef)
 
@@ -352,6 +368,8 @@ export default async function handler(
 
           release()
 
+          snaps.forEach((item) => cancelledSellers.push(item.data()?.sellerId))
+
           return 'OK'
         })
 
@@ -365,6 +383,12 @@ export default async function handler(
           const [status, error] = cancelMessages[cancelled] || [400, 'Could not cancel this order.']
           return res.status(status).json({ error })
         }
+
+        await Promise.all(
+          [...new Set(cancelledSellers)].map((id) =>
+            notifySeller(id, 'An order was cancelled', 'The buyer cancelled an unpaid order. Do not send it.'),
+          ),
+        )
 
         return res.status(200).json({ success: true })
       }
@@ -469,6 +493,16 @@ export default async function handler(
       if (outcome !== 'OK') {
         const [status, error] = messages[outcome] || [400, 'Could not update this order.']
         return res.status(status).json({ error })
+      }
+
+      if (action === 'confirm') {
+        const order = (await orderRef.get()).data()
+
+        await notifySeller(
+          order?.sellerId,
+          'The buyer received your order',
+          `${order?.customerName || 'The buyer'} confirmed receipt. Your payment of NGN ${Number(order?.sellerNetAmount || 0).toLocaleString()} is released for payout.`,
+        )
       }
 
       // A reported problem starts the conversation with the buyer's reason.
