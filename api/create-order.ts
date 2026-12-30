@@ -346,6 +346,7 @@ export default async function handler(
         unitPrice: number
         quantity: number
         lineTotal: number
+        isDigital: boolean
       }>
       subtotalKobo: number
       deliveryZones: DeliveryZone[]
@@ -462,6 +463,7 @@ export default async function handler(
         unitPrice: unitPriceKobo / 100,
         quantity: requested.quantity,
         lineTotal: lineTotalKobo / 100,
+        isDigital: product.isDigital === true,
       })
 
       group.subtotalKobo += lineTotalKobo
@@ -534,8 +536,11 @@ export default async function handler(
     }>()
 
     for (const group of sellerGroups.values()) {
-      if (group.deliveryZones.length === 0) {
-        // The seller has not set any delivery prices yet.
+      if (
+        group.items.every((item) => item.isDigital) ||
+        group.deliveryZones.length === 0
+      ) {
+        // Digital-only orders, or no delivery prices set: nothing to charge.
         deliveryByStore.set(group.sellerId, {
           feeKobo: 0,
           zoneId: null,
