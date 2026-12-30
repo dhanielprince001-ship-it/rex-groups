@@ -819,7 +819,12 @@ function createOrdersHandler() {
             throw new Error('INVALID_STATUS_TRANSITION')
           }
 
-          if (newStatus === 'Shipped' && !trackingNumber.trim()) {
+          const digitalOrder =
+            Array.isArray(order.items) &&
+            order.items.length > 0 &&
+            order.items.every((item: { isDigital?: boolean }) => item.isDigital === true)
+
+          if (newStatus === 'Shipped' && !digitalOrder && !trackingNumber.trim()) {
             throw new Error('TRACKING_REQUIRED')
           }
 
@@ -880,6 +885,8 @@ function createOrdersHandler() {
                   : 'Your order was marked delivered',
               newStatus === 'Processing'
                 ? `${fresh.storeName || 'The seller'} has accepted your order and is getting it ready.\n\nWe will email you again when it ships. Track it in My orders: ${SITE}/marketplace/orders`
+                : newStatus === 'Shipped' && fresh.items?.every((item: { isDigital?: boolean }) => item.isDigital === true)
+                ? `${fresh.storeName || 'The seller'} has sent your digital order. Check your email, then confirm receipt in My orders: ${SITE}/marketplace/orders`
                 : newStatus === 'Shipped'
                 ? `Good news! ${fresh.storeName || 'The seller'} has shipped your order.\n\nTracking number: ${fresh.trackingNumber || 'n/a'}${fresh.shippingCarrier ? ` (${fresh.shippingCarrier})` : ''}\n\nWhen it arrives, please confirm receipt in My orders: ${SITE}/marketplace/orders`
                 : `${fresh.storeName || 'The seller'} marked your order as delivered.\n\nPlease confirm you received it, or report a problem, in My orders: ${SITE}/marketplace/orders\nIf you do nothing, payment is released to the seller automatically after a few days.`,
