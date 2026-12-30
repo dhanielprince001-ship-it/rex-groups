@@ -120,6 +120,30 @@ function plain(value: unknown): unknown {
 
 // Releases held money whose auto-release date has passed and that the buyer
 // has not disputed. Safe to run many times.
+// Emails a seller about activity on their store. Never throws.
+async function notifySeller(sellerId: unknown, subject: string, text: string) {
+  if (!sellerId) return
+
+  try {
+    const seller = await getAuth().getUser(String(sellerId))
+    const site = process.env.APP_BASE_URL || 'https://therexgroups.com'
+
+    await sendMail(seller.email || '', subject, `${text}\n\nSeller dashboard: ${site}/marketplace/seller`)
+  } catch (error) {
+    console.error('Seller notification failed:', error)
+  }
+}
+
+async function notifyOrderSeller(
+  ref: FirebaseFirestore.DocumentReference,
+  subject: string,
+  text: string,
+) {
+  const order = (await ref.get()).data()
+
+  await notifySeller(order?.sellerId, subject, text)
+}
+
 async function releaseDuePayouts(db: FirebaseFirestore.Firestore) {
   const held = await db
     .collection('sellerOrders')
@@ -147,6 +171,8 @@ async function releaseDuePayouts(db: FirebaseFirestore.Firestore) {
         updatedAt: FieldValue.serverTimestamp(),
       })
     })
+
+    await notifyOrderSeller(item.ref, 'Your payment was released', 'The confirmation period ended with no problem reported, so your money is released for payout.')
 
     released++
   }
@@ -351,6 +377,8 @@ async function payOutSellerOrder(db: FirebaseFirestore.Firestore, sellerOrderId:
         updatedAt: FieldValue.serverTimestamp(),
       })
 
+      await notifyOrderSeller(ref, 'You have been paid', 'Your payout for an order has been sent to your bank account.')
+
       return { result: 'paid', message: 'Paid.' }
     }
 
@@ -421,6 +449,7 @@ async function reconcileTransfers(db: FirebaseFirestore.Firestore) {
           payoutTransferStatus: 'Success',
           updatedAt: FieldValue.serverTimestamp(),
         })
+        await notifyOrderSeller(item.ref, 'You have been paid', 'Your payout for an order has been sent to your bank account.')
         settled++
       } else if (status === 'failed' || status === 'reversed') {
         await item.ref.update({
@@ -1906,6 +1935,12 @@ export default async function handler(
           await storeRef.update({ verified: false })
         }
 
+        await notifySeller(
+          storeId,
+          'Seller verification update',
+          decision === 'approve' ? 'Your store is now verified.' : `Your verification was not approved. Reason: ${reason}`,
+        )
+
         return res.status(200).json({ success: true })
       }
 
@@ -2341,6 +2376,17 @@ export default async function handler(
           return sendError(res, 409, 'That payout is not in a state where this action applies. Refresh and try again.')
         }
 
+        const payoutNews: Record<string, string> = {
+          release: 'Your payment was released for payout.',
+          'mark-paid': 'Your payout has been marked as paid.',
+          hold: 'Your payment is on hold while Rex Groups reviews the order.',
+          cancel: 'Your payout was cancelled because the buyer is being refunded.',
+        }
+
+        if (payoutNews[String(operation)]) {
+          await notifyOrderSeller(ref, 'Payout update', payoutNews[String(operation)])
+        }
+
         // Releasing (or pressing "Pay via Paystack") sends the money when automatic payouts are on.
         if (operation === 'release' || operation === 'pay-now') {
           if (!autoPayoutsOn()) {
@@ -2414,6 +2460,10 @@ export default async function handler(
 
         if (previousStatus === 'Removed') {
           await restoreProducts(id)
+        }
+
+        if (previousStatus !== status) {
+          await notifySeller(id, `Your store status is now ${status}`, `Rex Groups changed your store status to ${status}.`)
         }
 
         return res.status(200).json({ success: true })
